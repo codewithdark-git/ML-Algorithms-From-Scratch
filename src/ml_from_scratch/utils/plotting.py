@@ -1,20 +1,28 @@
-"""Plotting utilities for ML from Scratch - beginner-friendly visualizations."""
+"""Plotting helpers.
 
-import numpy as np
-from typing import Optional, List, Tuple, Union
+Every function returns the figure. ``save_path`` writes it to a file and
+``show=True`` opens it; otherwise the figure is closed, so that scripts which
+draw many figures do not keep them in memory. The Matplotlib backend is left as
+the user set it.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional, Sequence
+
 import matplotlib.pyplot as plt
-import matplotlib
-matplotlib.use('Agg')  # Non-interactive backend
+import numpy as np
+from matplotlib.figure import Figure
 
 
 def plot_learning_curve(
-    cost_history: List[float],
+    cost_history: Sequence[float],
     title: str = "Learning Curve",
     xlabel: str = "Iteration",
     ylabel: str = "Cost",
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot the learning curve (cost vs iterations).
     
@@ -71,14 +79,14 @@ def plot_learning_curve(
 
 
 def plot_decision_boundary(
-    model,
+    model: Any,
     X: np.ndarray,
     y: np.ndarray,
     title: str = "Decision Boundary",
     resolution: float = 0.02,
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot decision boundary for 2D classification.
     
@@ -93,7 +101,8 @@ def plot_decision_boundary(
     title : str
         Plot title.
     resolution : float
-        Mesh grid resolution.
+        Spacing of the grid on which the model is evaluated. It is increased if
+        an axis would need more than 500 points (e.g. for unscaled features).
     save_path : str, optional
         Path to save figure.
     show : bool
@@ -103,35 +112,38 @@ def plot_decision_boundary(
     -------
     fig : matplotlib.Figure
     """
-    if X.shape[1] != 2:
+    X = np.asarray(X, dtype=float)
+    if X.ndim != 2 or X.shape[1] != 2:
         raise ValueError("Decision boundary plot requires 2D features (X.shape[1] == 2)")
     
+    classes, codes = np.unique(np.asarray(y).ravel(), return_inverse=True)
     fig, ax = plt.subplots(figsize=(8, 6))
     
     # Define the mesh grid
     x_min, x_max = X[:, 0].min() - 1, X[:, 0].max() + 1
     y_min, y_max = X[:, 1].min() - 1, X[:, 1].max() + 1
     xx, yy = np.meshgrid(
-        np.arange(x_min, x_max, resolution),
-        np.arange(y_min, y_max, resolution)
+        np.arange(x_min, x_max, max(resolution, (x_max - x_min) / 500)),
+        np.arange(y_min, y_max, max(resolution, (y_max - y_min) / 500))
     )
     
     # Predict on mesh grid
     Z = model.predict(np.c_[xx.ravel(), yy.ravel()])
-    Z = Z.reshape(xx.shape)
+    Z = np.searchsorted(classes, Z).reshape(xx.shape)  # class index, so any labels can be drawn
     
     # Plot decision boundary
-    ax.contourf(xx, yy, Z, alpha=0.3, cmap=plt.cm.RdYlBu)
+    ax.contourf(xx, yy, Z, alpha=0.3, cmap='RdYlBu')
     ax.contour(xx, yy, Z, colors='k', linewidths=0.5, alpha=0.5)
     
     # Plot training points
-    scatter = ax.scatter(X[:, 0], X[:, 1], c=y, cmap=plt.cm.RdYlBu, 
+    scatter = ax.scatter(X[:, 0], X[:, 1], c=codes, cmap='RdYlBu',
                         edgecolors='k', s=50, alpha=0.8)
     
     ax.set_xlabel('Feature 1', fontsize=12)
     ax.set_ylabel('Feature 2', fontsize=12)
     ax.set_title(title, fontsize=14, fontweight='bold')
-    plt.colorbar(scatter, ax=ax, label='Class')
+    colorbar = plt.colorbar(scatter, ax=ax, label='Class', ticks=range(len(classes)))
+    colorbar.ax.set_yticklabels([str(c) for c in classes])
     
     plt.tight_layout()
     
@@ -148,13 +160,13 @@ def plot_decision_boundary(
 
 
 def plot_regression_line(
-    model,
+    model: Any,
     X: np.ndarray,
     y: np.ndarray,
     title: str = "Linear Regression Fit",
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot regression line for 1D regression.
     
@@ -219,7 +231,7 @@ def plot_cost_comparison(
     log_scale: bool = False,
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Compare multiple cost histories (e.g., different learning rates).
     
@@ -276,12 +288,12 @@ def plot_cost_comparison(
 
 
 def plot_feature_importance(
-    features: List[str],
+    features: Sequence[str],
     importance: np.ndarray,
     title: str = "Feature Importance",
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot feature importance as horizontal bar chart.
     
@@ -305,6 +317,7 @@ def plot_feature_importance(
     fig, ax = plt.subplots(figsize=(8, max(4, len(features) * 0.4)))
     
     # Sort by importance
+    importance = np.asarray(importance)
     sorted_idx = np.argsort(importance)
     features_sorted = [features[i] for i in sorted_idx]
     importance_sorted = importance[sorted_idx]
@@ -337,12 +350,12 @@ def plot_feature_importance(
 
 def plot_confusion_matrix(
     cm: np.ndarray,
-    classes: List[str],
+    classes: Sequence[str],
     title: str = "Confusion Matrix",
     normalize: bool = False,
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot confusion matrix as heatmap.
     
@@ -365,16 +378,18 @@ def plot_confusion_matrix(
     -------
     fig : matplotlib.Figure
     """
+    cm = np.asarray(cm)
     if normalize:
-        cm = cm.astype('float') / cm.sum(axis=1)[:, np.newaxis]
+        # A class without samples keeps a row of zeros.
+        cm = cm / np.maximum(cm.sum(axis=1, keepdims=True), 1)
         fmt = '.2f'
     else:
         fmt = 'd'
     
     fig, ax = plt.subplots(figsize=(6, 5))
     
-    im = ax.imshow(cm, interpolation='nearest', cmap=plt.cm.Blues)
-    ax.figure.colorbar(im, ax=ax)
+    im = ax.imshow(cm, interpolation='nearest', cmap='Blues')
+    fig.colorbar(im, ax=ax)
     
     ax.set(xticks=np.arange(cm.shape[1]),
            yticks=np.arange(cm.shape[0]),
@@ -415,7 +430,7 @@ def plot_silhouette_analysis(
     title: str = "Silhouette Analysis",
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot silhouette analysis for clustering.
     
@@ -424,7 +439,7 @@ def plot_silhouette_analysis(
     X : array-like, shape (n_samples, n_features)
         Data.
     labels : array-like, shape (n_samples,)
-        Cluster labels.
+        Cluster labels ``0 .. n_clusters - 1``.
     silhouette_scores : array-like, shape (n_samples,)
         Silhouette scores per sample.
     n_clusters : int
@@ -440,16 +455,17 @@ def plot_silhouette_analysis(
     -------
     fig : matplotlib.Figure
     """
+    X, labels = np.asarray(X), np.asarray(labels)
+    silhouette_scores = np.asarray(silhouette_scores)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
     
     y_lower = 10
     for i in range(n_clusters):
-        cluster_scores = silhouette_scores[labels == i]
-        cluster_scores.sort()
+        cluster_scores = np.sort(silhouette_scores[labels == i])
         size = cluster_scores.shape[0]
         y_upper = y_lower + size
         
-        color = plt.cm.nipy_spectral(float(i) / n_clusters)
+        color = plt.get_cmap('nipy_spectral')(float(i) / n_clusters)
         ax1.fill_betweenx(np.arange(y_lower, y_upper), 0, cluster_scores,
                          facecolor=color, edgecolor=color, alpha=0.7)
         
@@ -463,11 +479,11 @@ def plot_silhouette_analysis(
     ax1.set_ylabel("Cluster", fontsize=12)
     ax1.set_title("Silhouette Plot", fontsize=14, fontweight='bold')
     ax1.legend()
-    ax1.set_xlim([-0.1, 1])
+    ax1.set_xlim(min(-0.1, float(np.min(silhouette_scores))), 1)
     
     # 2D scatter of data colored by cluster
     if X.shape[1] >= 2:
-        scatter = ax2.scatter(X[:, 0], X[:, 1], c=labels, cmap=plt.cm.nipy_spectral, 
+        scatter = ax2.scatter(X[:, 0], X[:, 1], c=labels, cmap='nipy_spectral',
                             s=30, alpha=0.7, edgecolors='k')
         ax2.set_xlabel('Feature 1', fontsize=12)
         ax2.set_ylabel('Feature 2', fontsize=12)
@@ -492,12 +508,12 @@ def plot_silhouette_analysis(
 
 
 def plot_elbow_curve(
-    k_range: List[int],
-    inertias: List[float],
+    k_range: Sequence[int],
+    inertias: Sequence[float],
     title: str = "Elbow Method for Optimal K",
     save_path: Optional[str] = None,
     show: bool = False,
-) -> plt.Figure:
+) -> Figure:
     """
     Plot elbow curve for K-Means.
     
@@ -527,20 +543,17 @@ def plot_elbow_curve(
     ax.grid(True, alpha=0.3)
     ax.set_xticks(k_range)
     
-    # Mark the elbow if possible (largest curvature)
-    if len(k_range) >= 3:
-        inertias_arr = np.array(inertias)
-        # Second derivative approximation
-        diff1 = np.diff(inertias_arr)
-        diff2 = np.diff(diff1)
-        if len(diff2) > 0:
-            elbow_idx = np.argmax(np.abs(diff2)) + 2  # +2 because of two diffs
-            if elbow_idx < len(k_range):
-                ax.annotate(f'Elbow at K={k_range[elbow_idx]}',
-                           xy=(k_range[elbow_idx], inertias[elbow_idx]),
-                           xytext=(k_range[elbow_idx] + 0.5, inertias[elbow_idx]),
-                           fontsize=11, color='red', fontweight='bold',
-                           arrowprops=dict(arrowstyle='->', color='red'))
+    # Mark the point farthest below the straight line between the two ends of the
+    # curve, with both axes scaled to 0..1. It is a hint, not a rule for choosing K.
+    k, cost = np.asarray(k_range, dtype=float), np.asarray(inertias, dtype=float)
+    if len(k) >= 3 and cost[0] > cost[-1]:
+        line = 1 - (k - k[0]) / (k[-1] - k[0])
+        elbow = int(np.argmax(line - (cost - cost[-1]) / (cost[0] - cost[-1])))
+        ax.annotate(f'Elbow at K={k_range[elbow]}',
+                    xy=(k[elbow], cost[elbow]),
+                    xytext=(k[elbow] + 0.5, cost[elbow] + 0.15 * (cost[0] - cost[-1])),
+                    fontsize=11, color='red', fontweight='bold',
+                    arrowprops=dict(arrowstyle='->', color='red'))
     
     plt.tight_layout()
     
