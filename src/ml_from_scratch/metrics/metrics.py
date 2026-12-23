@@ -1,450 +1,317 @@
-"""Evaluation metrics for regression and classification."""
+"""Evaluation metrics for regression, classification and clustering.
+
+Every function accepts lists or arrays, checks that the inputs have the same
+length and returns a Python float (or an array where the name says so).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
 
 import numpy as np
-from typing import Optional
+from numpy.typing import ArrayLike
 
 
-def mean_squared_error(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Mean Squared Error."""
-    return np.mean((y_true - y_pred) ** 2)
+def _check_pair(a: ArrayLike, b: ArrayLike, dtype: Any = None) -> tuple[np.ndarray, np.ndarray]:
+    """Two flat arrays of the same, non-zero length."""
+    first, second = np.asarray(a, dtype=dtype).ravel(), np.asarray(b, dtype=dtype).ravel()
+    if first.shape != second.shape:
+        raise ValueError(f"Inputs have different lengths: {len(first)} vs {len(second)}")
+    if len(first) == 0:
+        raise ValueError("Inputs are empty")
+    return first, second
 
 
-def root_mean_squared_error(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Root Mean Squared Error."""
-    return np.sqrt(mean_squared_error(y_true, y_pred))
+# ----- regression -----------------------------------------------------------
 
 
-def mean_absolute_error(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Mean Absolute Error."""
-    return np.mean(np.abs(y_true - y_pred))
+def mean_squared_error(y_true: ArrayLike, y_pred: ArrayLike) -> float:
+    """Mean of the squared errors."""
+    y_true, y_pred = _check_pair(y_true, y_pred, float)
+    return float(np.mean((y_true - y_pred) ** 2))
 
 
-def r2_score(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+def root_mean_squared_error(y_true: ArrayLike, y_pred: ArrayLike) -> float:
+    """Square root of the mean squared error, in the units of the target."""
+    return float(np.sqrt(mean_squared_error(y_true, y_pred)))
+
+
+def mean_absolute_error(y_true: ArrayLike, y_pred: ArrayLike) -> float:
+    """Mean of the absolute errors."""
+    y_true, y_pred = _check_pair(y_true, y_pred, float)
+    return float(np.mean(np.abs(y_true - y_pred)))
+
+
+def r2_score(y_true: ArrayLike, y_pred: ArrayLike) -> float:
     """
-    R^2 (coefficient of determination).
-    
-    Best possible score is 1.0. Can be negative if model is worse than
-    predicting the mean.
+    R^2 (coefficient of determination), ``1 - SS_res / SS_tot``.
+
+    1.0 is a perfect fit, 0.0 is as good as predicting the mean, and a worse
+    model scores below 0. For a constant target the ratio is undefined; the
+    result is then 1.0 for perfect predictions and 0.0 otherwise.
     """
+    y_true, y_pred = _check_pair(y_true, y_pred, float)
     ss_res = np.sum((y_true - y_pred) ** 2)
     ss_tot = np.sum((y_true - np.mean(y_true)) ** 2)
-    
-    if ss_tot == 0:
+    if np.all(y_true == y_true[0]):  # ss_tot itself can be tiny round-off here
         return 1.0 if ss_res == 0 else 0.0
-    
-    return 1 - ss_res / ss_tot
+    return float(1 - ss_res / ss_tot)
 
 
-def accuracy_score(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Accuracy classification score."""
-    return np.mean(y_true == y_pred)
+# ----- classification -------------------------------------------------------
+
+
+def accuracy_score(y_true: ArrayLike, y_pred: ArrayLike) -> float:
+    """Share of predictions that equal the true label."""
+    y_true, y_pred = _check_pair(y_true, y_pred)
+    return float(np.mean(y_true == y_pred))
+
+
+def _averaged(
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
+    average: str,
+    zero_division: float,
+    pos_label: Any,
+    name: str,
+) -> float:
+    """Precision, recall or F1 for one class, or averaged over the classes."""
+    y_true, y_pred = _check_pair(y_true, y_pred)
+    classes = np.unique(np.concatenate([y_true, y_pred]))
+    if average == "binary":
+        if len(classes) > 2:
+            raise ValueError("average='binary' needs two classes; use 'macro', 'micro' or 'weighted'")
+        if len(classes) == 2 and pos_label not in classes.tolist():
+            raise ValueError(f"pos_label={pos_label!r} is not one of the labels {classes.tolist()}")
+        classes = np.array([pos_label])
+    elif average not in ("micro", "macro", "weighted"):
+        raise ValueError(f"Unknown average: {average}")
+
+    tp = np.array([np.sum((y_true == c) & (y_pred == c)) for c in classes], dtype=float)
+    predicted = np.array([np.sum(y_pred == c) for c in classes], dtype=float)  # tp + fp
+    actual = np.array([np.sum(y_true == c) for c in classes], dtype=float)  # tp + fn
+    support = actual
+    if average == "micro":
+        tp, predicted, actual = (np.array([v.sum()]) for v in (tp, predicted, actual))
+
+    if name == "precision":
+        top, bottom = tp, predicted
+    elif name == "recall":
+        top, bottom = tp, actual
+    else:
+        top, bottom = 2 * tp, predicted + actual  # F1 = 2 TP / (2 TP + FP + FN)
+    scores = np.divide(top, bottom, out=np.full_like(top, zero_division), where=bottom > 0)
+    return float(np.average(scores, weights=support if average == "weighted" else None))
 
 
 def precision_score(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
     average: str = "binary",
     zero_division: float = 0.0,
+    pos_label: Any = 1,
 ) -> float:
     """
-    Precision score.
-    
+    Precision, ``TP / (TP + FP)``.
+
     Parameters
     ----------
-    y_true : array-like
-        True labels.
-    y_pred : array-like
-        Predicted labels.
-    average : str, default="binary"
-        Averaging method: "binary", "micro", "macro", "weighted".
+    y_true, y_pred : array-like
+        True and predicted labels.
+    average : {'binary', 'micro', 'macro', 'weighted'}, default='binary'
+        ``'binary'`` scores the class ``pos_label`` only. ``'macro'`` is the
+        plain mean over classes, ``'weighted'`` weights each class by its true
+        count, and ``'micro'`` pools the counts of all classes.
     zero_division : float, default=0.0
-        Value to return when there is zero division.
+        Result for a class that is never predicted.
+    pos_label : default=1
+        Positive class for ``average='binary'``. If the data hold two other
+        labels, such as strings, a ValueError asks for the right one.
     """
-    y_true = np.asarray(y_true)
-    y_pred = np.asarray(y_pred)
-    
-    if average == "binary":
-        tp = np.sum((y_true == 1) & (y_pred == 1))
-        fp = np.sum((y_true == 0) & (y_pred == 1))
-        if tp + fp == 0:
-            return zero_division
-        return tp / (tp + fp)
-    elif average == "micro":
-        return accuracy_score(y_true, y_pred)
-    elif average == "macro":
-        classes = np.unique(np.concatenate([y_true, y_pred]))
-        precisions = []
-        for c in classes:
-            tp = np.sum((y_true == c) & (y_pred == c))
-            fp = np.sum((y_true != c) & (y_pred == c))
-            if tp + fp == 0:
-                precisions.append(zero_division)
-            else:
-                precisions.append(tp / (tp + fp))
-        return np.mean(precisions)
-    elif average == "weighted":
-        classes = np.unique(np.concatenate([y_true, y_pred]))
-        precisions = []
-        supports = []
-        for c in classes:
-            tp = np.sum((y_true == c) & (y_pred == c))
-            fp = np.sum((y_true != c) & (y_pred == c))
-            support = np.sum(y_true == c)
-            if tp + fp == 0:
-                precisions.append(zero_division)
-            else:
-                precisions.append(tp / (tp + fp))
-            supports.append(support)
-        return np.average(precisions, weights=supports)
-    else:
-        raise ValueError(f"Unknown average: {average}")
+    return _averaged(y_true, y_pred, average, zero_division, pos_label, "precision")
 
 
 def recall_score(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
     average: str = "binary",
     zero_division: float = 0.0,
+    pos_label: Any = 1,
 ) -> float:
-    """Recall score."""
-    y_true = np.asarray(y_true)
-    y_pred = np.asarray(y_pred)
-    
-    if average == "binary":
-        tp = np.sum((y_true == 1) & (y_pred == 1))
-        fn = np.sum((y_true == 1) & (y_pred == 0))
-        if tp + fn == 0:
-            return zero_division
-        return tp / (tp + fn)
-    elif average == "micro":
-        return accuracy_score(y_true, y_pred)
-    elif average == "macro":
-        classes = np.unique(np.concatenate([y_true, y_pred]))
-        recalls = []
-        for c in classes:
-            tp = np.sum((y_true == c) & (y_pred == c))
-            fn = np.sum((y_true == c) & (y_pred != c))
-            if tp + fn == 0:
-                recalls.append(zero_division)
-            else:
-                recalls.append(tp / (tp + fn))
-        return np.mean(recalls)
-    elif average == "weighted":
-        classes = np.unique(np.concatenate([y_true, y_pred]))
-        recalls = []
-        supports = []
-        for c in classes:
-            tp = np.sum((y_true == c) & (y_pred == c))
-            fn = np.sum((y_true == c) & (y_pred != c))
-            support = np.sum(y_true == c)
-            if tp + fn == 0:
-                recalls.append(zero_division)
-            else:
-                recalls.append(tp / (tp + fn))
-            supports.append(support)
-        return np.average(recalls, weights=supports)
-    else:
-        raise ValueError(f"Unknown average: {average}")
+    """
+    Recall, ``TP / (TP + FN)``.
+
+    Parameters are those of :func:`precision_score`; ``zero_division`` is the
+    result for a class that never occurs in ``y_true``.
+    """
+    return _averaged(y_true, y_pred, average, zero_division, pos_label, "recall")
 
 
 def f1_score(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
     average: str = "binary",
     zero_division: float = 0.0,
+    pos_label: Any = 1,
 ) -> float:
-    """F1 score."""
-    prec = precision_score(y_true, y_pred, average=average, zero_division=zero_division)
-    rec = recall_score(y_true, y_pred, average=average, zero_division=zero_division)
-    
-    if prec + rec == 0:
-        return zero_division
-    return 2 * prec * rec / (prec + rec)
+    """
+    F1 score, the harmonic mean of precision and recall.
+
+    With ``average='macro'`` or ``'weighted'`` the F1 of every class is
+    averaged (as in scikit-learn), which is not the F1 of the averaged
+    precision and recall. Parameters are those of :func:`precision_score`.
+    """
+    return _averaged(y_true, y_pred, average, zero_division, pos_label, "f1")
 
 
 def confusion_matrix(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
-    labels: Optional[np.ndarray] = None,
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
+    labels: Optional[ArrayLike] = None,
 ) -> np.ndarray:
-    """Confusion matrix."""
-    y_true = np.asarray(y_true)
-    y_pred = np.asarray(y_pred)
-    
+    """
+    Confusion matrix: entry ``[i, j]`` counts class ``i`` samples predicted as ``j``.
+
+    ``labels`` sets the order of the classes (default: sorted). Samples with a
+    label outside ``labels`` are not counted.
+    """
+    y_true, y_pred = _check_pair(y_true, y_pred)
     if labels is None:
-        labels = np.unique(np.concatenate([y_true, y_pred]))
-    
-    n_labels = len(labels)
-    cm = np.zeros((n_labels, n_labels), dtype=int)
-    
-    label_to_idx = {label: i for i, label in enumerate(labels)}
-    
-    for yt, yp in zip(y_true, y_pred):
-        if yt in label_to_idx and yp in label_to_idx:
-            cm[label_to_idx[yt], label_to_idx[yp]] += 1
-    
+        classes = np.unique(np.concatenate([y_true, y_pred]))
+    else:
+        classes = np.asarray(labels).ravel()
+    index = {label: i for i, label in enumerate(classes.tolist())}
+    cm = np.zeros((len(classes), len(classes)), dtype=int)
+    for t, p in zip(y_true.tolist(), y_pred.tolist()):
+        if t in index and p in index:
+            cm[index[t], index[p]] += 1
     return cm
 
 
-def roc_auc_score(y_true: np.ndarray, y_score: np.ndarray) -> float:
+def roc_auc_score(y_true: ArrayLike, y_score: ArrayLike) -> float:
     """
-    ROC AUC score for binary classification.
-    
+    Area under the ROC curve for binary labels.
+
+    Computed as the probability that a random positive scores higher than a
+    random negative, with a tie counting one half (the Mann-Whitney form).
+
     Parameters
     ----------
     y_true : array-like, shape (n_samples,)
-        True binary labels.
+        Two distinct labels; the larger one is the positive class.
     y_score : array-like, shape (n_samples,)
-        Target scores (probability estimates of positive class).
-        
-    Returns
-    -------
-    auc : float
-        Area under the ROC curve.
+        Scores or probabilities of the positive class.
+
+    Raises
+    ------
+    ValueError
+        If ``y_true`` does not contain exactly two classes, or a score is NaN.
     """
-    y_true = np.asarray(y_true)
-    y_score = np.asarray(y_score)
-    
-    # Sort by score descending
-    desc_score_indices = np.argsort(y_score)[::-1]
-    y_true = y_true[desc_score_indices]
-    y_score = y_score[desc_score_indices]
-    
-    # Count positives and negatives
-    n_pos = np.sum(y_true == 1)
-    n_neg = np.sum(y_true == 0)
-    
-    if n_pos == 0 or n_neg == 0:
-        return 0.5
-    
-    # Compute ROC curve
-    tpr = 0.0
-    fpr = 0.0
-    auc = 0.0
-    prev_fpr = 0.0
-    
-    for i in range(len(y_true)):
-        if y_true[i] == 1:
-            tpr += 1.0 / n_pos
-        else:
-            fpr += 1.0 / n_neg
-            auc += tpr * (fpr - prev_fpr)
-            prev_fpr = fpr
-    
-    return auc
+    y_true, y_score = _check_pair(y_true, y_score)
+    if np.isnan(y_score.astype(float)).any():
+        raise ValueError("y_score contains NaN")
+    classes = np.unique(y_true)
+    if len(classes) != 2:
+        raise ValueError(f"ROC AUC needs exactly two classes in y_true, got {len(classes)}")
+    positive = y_true == classes[1]
+    n_pos = int(positive.sum())
+    n_neg = len(y_true) - n_pos
+
+    _, inverse, counts = np.unique(y_score.astype(float), return_inverse=True, return_counts=True)
+    average_rank = np.cumsum(counts) - (counts - 1) / 2  # tied scores share a rank
+    rank_sum = np.sum(average_rank[inverse][positive])
+    return float((rank_sum - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
 
 
-def silhouette_score(X: np.ndarray, labels: np.ndarray, metric: str = 'euclidean') -> float:
+# ----- clustering -----------------------------------------------------------
+
+
+def silhouette_samples(
+    X: ArrayLike, labels: ArrayLike, metric: str = "euclidean"
+) -> np.ndarray:
     """
-    Silhouette score for clustering evaluation.
-    
-    The silhouette score measures how similar a sample is to its own cluster
-    compared to other clusters. Range is [-1, 1] where 1 means well-separated
-    clusters and -1 means misclassified samples.
-    
+    Silhouette coefficient of every sample, ``(b - a) / max(a, b)``.
+
+    ``a`` is the mean distance to the other members of the sample's cluster and
+    ``b`` the mean distance to the nearest other cluster. A sample that is
+    alone in its cluster scores 0. If all samples share one cluster the
+    coefficient is undefined and 0 is returned for each.
+
     Parameters
     ----------
     X : array-like, shape (n_samples, n_features)
-        Input data.
     labels : array-like, shape (n_samples,)
-        Cluster labels for each sample.
+        Cluster labels.
     metric : str, default='euclidean'
-        Distance metric to use.
-        
-    Returns
-    -------
-    score : float
-        Average silhouette score across all samples.
+        Any other name is passed to ``scipy.spatial.distance.cdist``.
     """
-    X = np.asarray(X)
-    labels = np.asarray(labels)
-    
+    X = np.asarray(X, dtype=float)
+    if X.ndim == 1:
+        X = X.reshape(-1, 1)
+    clusters, codes = np.unique(np.asarray(labels).ravel(), return_inverse=True)
     n_samples = X.shape[0]
-    unique_labels = np.unique(labels)
-    n_clusters = len(unique_labels)
-    
-    if n_clusters == 1 or n_clusters == n_samples:
-        return 0.0
-    
-    # Compute pairwise distances
-    if metric == 'euclidean':
-        # Efficient Euclidean distance computation
-        # ||x - y||^2 = ||x||^2 + ||y||^2 - 2*x*y
-        X_norm = np.sum(X ** 2, axis=1)
-        distances = X_norm[:, np.newaxis] + X_norm[np.newaxis, :] - 2 * X @ X.T
-        distances = np.maximum(distances, 0)  # Numerical stability
-        distances = np.sqrt(distances)
-    else:
-        # Fallback to pairwise distance computation
-        from scipy.spatial.distance import pdist, squareform
-        distances = squareform(pdist(X, metric=metric))
-    
-    silhouette_vals = np.zeros(n_samples)
-    
-    for i in range(n_samples):
-        label_i = labels[i]
-        
-        # Average distance to points in same cluster (a_i)
-        same_cluster = labels == label_i
-        same_cluster[i] = False  # Exclude self
-        if np.any(same_cluster):
-            a_i = np.mean(distances[i, same_cluster])
-        else:
-            a_i = 0
-        
-        # Average distance to points in nearest other cluster (b_i)
-        b_i = np.inf
-        for other_label in unique_labels:
-            if other_label == label_i:
-                continue
-            other_cluster = labels == other_label
-            if np.any(other_cluster):
-                mean_dist = np.mean(distances[i, other_cluster])
-                if mean_dist < b_i:
-                    b_i = mean_dist
-        
-        # Silhouette coefficient for sample i
-        if max(a_i, b_i) > 0:
-            silhouette_vals[i] = (b_i - a_i) / max(a_i, b_i)
-        else:
-            silhouette_vals[i] = 0
-    
-    return np.mean(silhouette_vals)
-
-
-def silhouette_samples(X: np.ndarray, labels: np.ndarray, metric: str = 'euclidean') -> np.ndarray:
-    """
-    Silhouette coefficients for each sample.
-    
-    Parameters
-    ----------
-    X : array-like, shape (n_samples, n_features)
-        Input data.
-    labels : array-like, shape (n_samples,)
-        Cluster labels for each sample.
-    metric : str, default='euclidean'
-        Distance metric to use.
-        
-    Returns
-    -------
-    silhouette_vals : ndarray, shape (n_samples,)
-        Silhouette coefficient for each sample.
-    """
-    X = np.asarray(X)
-    labels = np.asarray(labels)
-    
-    n_samples = X.shape[0]
-    unique_labels = np.unique(labels)
-    n_clusters = len(unique_labels)
-    
-    if n_clusters == 1 or n_clusters == n_samples:
+    if len(codes) != n_samples:
+        raise ValueError(f"X and labels have different lengths: {n_samples} vs {len(codes)}")
+    if len(clusters) < 2:
         return np.zeros(n_samples)
-    
-    # Compute pairwise distances
-    if metric == 'euclidean':
-        X_norm = np.sum(X ** 2, axis=1)
-        distances = X_norm[:, np.newaxis] + X_norm[np.newaxis, :] - 2 * X @ X.T
-        distances = np.maximum(distances, 0)
-        distances = np.sqrt(distances)
+
+    if metric == "euclidean":
+        centred = X - X.mean(axis=0)  # smaller numbers, so less round-off below
+        norms = np.sum(centred**2, axis=1)
+        squared = np.maximum(norms[:, None] + norms[None, :] - 2 * centred @ centred.T, 0)
+        np.fill_diagonal(squared, 0.0)
+        distances = np.sqrt(squared)
     else:
-        from scipy.spatial.distance import pdist, squareform
-        distances = squareform(pdist(X, metric=metric))
-    
-    silhouette_vals = np.zeros(n_samples)
-    
-    for i in range(n_samples):
-        label_i = labels[i]
-        
-        same_cluster = labels == label_i
-        same_cluster[i] = False
-        if np.any(same_cluster):
-            a_i = np.mean(distances[i, same_cluster])
-        else:
-            a_i = 0
-        
-        b_i = np.inf
-        for other_label in unique_labels:
-            if other_label == label_i:
-                continue
-            other_cluster = labels == other_label
-            if np.any(other_cluster):
-                mean_dist = np.mean(distances[i, other_cluster])
-                if mean_dist < b_i:
-                    b_i = mean_dist
-        
-        if max(a_i, b_i) > 0:
-            silhouette_vals[i] = (b_i - a_i) / max(a_i, b_i)
-        else:
-            silhouette_vals[i] = 0
-    
-    return silhouette_vals
+        from scipy.spatial.distance import cdist
+
+        distances = cdist(X, X, metric=metric)
+
+    membership = np.eye(len(clusters))[codes]  # one-hot, shape (n_samples, n_clusters)
+    sizes = membership.sum(axis=0)
+    sums = distances @ membership  # total distance from each sample to each cluster
+    rows = np.arange(n_samples)
+    own_size = sizes[codes]
+    a = sums[rows, codes] / np.maximum(own_size - 1, 1)  # the sample itself is left out
+    means = sums / sizes
+    means[rows, codes] = np.inf
+    b = means.min(axis=1)
+
+    largest = np.maximum(a, b)
+    values = np.divide(b - a, largest, out=np.zeros(n_samples), where=largest > 0)
+    values[own_size == 1] = 0.0
+    return values
 
 
-def adjusted_rand_score(labels_true: np.ndarray, labels_pred: np.ndarray) -> float:
+def silhouette_score(X: ArrayLike, labels: ArrayLike, metric: str = "euclidean") -> float:
     """
-    Adjusted Rand Index (ARI) for clustering evaluation.
-    
-    The ARI measures the similarity between two clusterings, adjusted for chance.
-    Range is [-1, 1] where 1 means perfect match, 0 means random labeling,
-    and negative values mean worse than random.
-    
-    Parameters
-    ----------
-    labels_true : array-like, shape (n_samples,)
-        Ground truth cluster labels.
-    labels_pred : array-like, shape (n_samples,)
-        Predicted cluster labels.
-        
-    Returns
-    -------
-    ari : float
-        Adjusted Rand Index.
+    Mean silhouette coefficient, between -1 and 1 (higher is better).
+
+    See :func:`silhouette_samples` for the definition and the parameters.
     """
-    labels_true = np.asarray(labels_true).ravel()
-    labels_pred = np.asarray(labels_pred).ravel()
-    
-    n_samples = len(labels_true)
-    
-    # Contingency table
-    classes_true = np.unique(labels_true)
-    classes_pred = np.unique(labels_pred)
-    
-    n_true = len(classes_true)
-    n_pred = len(classes_pred)
-    
-    # Create contingency matrix
-    contingency = np.zeros((n_true, n_pred), dtype=int)
-    
-    for i in range(n_samples):
-        t_idx = np.where(classes_true == labels_true[i])[0][0]
-        p_idx = np.where(classes_pred == labels_pred[i])[0][0]
-        contingency[t_idx, p_idx] += 1
-    
-    # Sum over rows and columns
-    sum_rows = np.sum(contingency, axis=1)  # a_i
-    sum_cols = np.sum(contingency, axis=0)  # b_j
-    
-    # Sum of combinations
-    # sum(C(a_i, 2)) - sum of pairs in same true cluster
-    sum_comb_rows = np.sum(sum_rows * (sum_rows - 1)) / 2
-    # sum(C(b_j, 2)) - sum of pairs in same pred cluster
-    sum_comb_cols = np.sum(sum_cols * (sum_cols - 1)) / 2
-    # sum(C(n_ij, 2)) - sum of pairs in same true AND pred cluster
-    sum_comb_contingency = np.sum(contingency * (contingency - 1)) / 2
-    
-    # Total pairs
-    total_pairs = n_samples * (n_samples - 1) / 2
-    
-    # Expected index
-    expected_index = sum_comb_rows * sum_comb_cols / total_pairs
-    
-    # Max index
-    max_index = (sum_comb_rows + sum_comb_cols) / 2
-    
-    # ARI
-    if max_index == expected_index:
-        return 1.0
-    
-    ari = (sum_comb_contingency - expected_index) / (max_index - expected_index)
-    
-    return ari
+    return float(np.mean(silhouette_samples(X, labels, metric=metric)))
+
+
+def adjusted_rand_score(labels_true: ArrayLike, labels_pred: ArrayLike) -> float:
+    """
+    Adjusted Rand Index: agreement of two clusterings, corrected for chance.
+
+    1.0 means identical groupings (the label names do not matter), values near
+    0 are what random labels give, and the index can be negative.
+    """
+    labels_true, labels_pred = _check_pair(labels_true, labels_pred)
+    _, rows = np.unique(labels_true, return_inverse=True)
+    _, cols = np.unique(labels_pred, return_inverse=True)
+    table = np.zeros((rows.max() + 1, cols.max() + 1))
+    np.add.at(table, (rows, cols), 1)
+
+    def pairs(counts: np.ndarray) -> float:
+        return float(np.sum(counts * (counts - 1)) / 2)
+
+    index = pairs(table)
+    true_pairs, pred_pairs = pairs(table.sum(axis=1)), pairs(table.sum(axis=0))
+    total_pairs = len(labels_true) * (len(labels_true) - 1) / 2
+    expected = true_pairs * pred_pairs / total_pairs if total_pairs else 0.0
+    maximum = (true_pairs + pred_pairs) / 2
+    if maximum == expected:
+        return 1.0  # both clusterings are all singletons, or both are one cluster
+    return float((index - expected) / (maximum - expected))
