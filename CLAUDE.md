@@ -6,30 +6,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Installation
 ```bash
-pip install -e '.[dev]'
+python -m pip install -e ".[dev]"
 ```
 
 ### Running Tests
 ```bash
-# Run all tests
+# Run all tests (add -m "not slow" for the quick ones)
 pytest
 
 # Run specific test suite
 pytest tests/unit/
-pytest tests/integration/
-pytest tests/exercises/
+pytest tests/smoke/
+pytest topics/
 
 # Run exercise-specific tests
 python scripts/run_exercise.py --chapter 3 --exercise 1 --variant solution
-pytest topics/ch03_gradient_descent/exercises/ex01_unified_optimizer/test_solution.py
+pytest topics/ch03_gradient_descent/exercises/ex01_unified_optimizer/
 ```
 
-### Formatting and Linting
+### Linting and Type Checking
 ```bash
-# Check formatting
+# Lint
 ruff check .
 
-# Apply formatting
+# Apply the automatic fixes
 ruff check --fix .
 
 # Type checking
@@ -40,44 +40,43 @@ mypy src/
 
 ### Core Implementation
 - `src/ml_from_scratch/` - Maintained algorithm implementations
-  - Each algorithm has its own module (optimization, linear_models, naive_bayes, etc.)
-  - Shared utilities in validation.py, random.py, datasets/, metrics/, preprocessing/
-  - Production-ready interfaces in pipeline/ and production/
+  - One folder per chapter (`chNN_topic/`), with its code and `notebooks/`
+  - Public names are imported from the package root: `from ml_from_scratch import KMeans`
+  - Shared code in `_estimator.py`, `datasets/`, `metrics/` and `utils/`;
+    `validation.py` and `randomness.py` live in `ch03_gradient_descent/`
 
 ### Exercise Organization
 - `topics/chXX_topic/` - Chapter-specific topic directories
   - `topics/chXX_topic/exercises/exNN_slug/` - Individual exercise directories
     - `starter.py` - Starting point with TODOs
     - `solution.py` - Complete, tested solution
-    - `test_solution.py` - Focused tests for the exercise
-    - `README.md` - Exercise description, learning objectives, setup instructions
-    - `expected/` - Small expected outputs (when needed)
-    - `config.yaml` - Exercise-specific configuration (when useful)
+    - `test_chNN_exNN_slug.py` - Focused tests, using the `solution` and `starter`
+      fixtures of `topics/conftest.py` (never `from solution import ...`)
+    - `README.md` - Exercise description, learning objectives, run commands
 
 ### Supporting Directories
 - `scripts/` - Helper scripts for exercise management
   - `list_exercises.py` - List all exercises
   - `run_exercise.py` - Run starter/solution variants
-  - `check_exercise_coverage.py` - Verify all 83 exercises are present
+  - `new_exercise.py` - Create the files for a new exercise
+  - `check_exercise_coverage.py` - Verify all 89 exercises are present (84 from the
+    book, 5 repository extras: Exercise 7 of Chapters 8, 9, 14, 15 and 16)
   - `check_book_routes.py` - Validate manuscript code references
-  - `regenerate_figures.py` - Generate plots from versioned scripts
+  - `regenerate_figures.py` - Generate plots by running the exercise solutions
+  - `self_assess.py`, `beginner_tour.py`, `algorithm_comparison.py`,
+    `production_demo.py` - Entry points for readers
 - `tests/` - Test suites
   - `unit/` - Mathematical kernel tests
-  - `integration/` - Chapter workflow tests
-  - `invariants/` - Property-based tests
-  - `parity/` - Library comparison tests
-  - `smoke/` - Basic execution tests for each exercise
+  - `invariants/` - Property tests
+  - `parity/` - scikit-learn comparison tests
+  - `smoke/` - Scripts, public names and exercise folders
 - `docs/` - Documentation
-  - `index.md` - Main documentation landing page
-  - `topic-index.md` - Browse by topic
-  - `exercise-index.md` - Browse by exercise
-  - `installation.md` - Setup instructions
-  - `data-policy.md` - Data usage guidelines
-  - `contributor-guide.md` - Contribution process
+  - `LEARNING_PATHS.md` - Reading paths and chapter dependencies
+  - Setup and contribution notes are in `README.md`, data notes in `data/README.md`
 - `data/` - Datasets
-  - `raw/` - Original, versioned datasets
-  - `generated/` - Preprocessed data (not committed)
-- `figures/generated/` - Generated plots (not committed)
+  - `raw/heart.csv` - The heart disease data (committed). Its `target` is reversed;
+    recode with `data['target'] = 1 - data['target']` right after loading
+- `figures/generated/`, `build/` - Written by solutions and scripts (not committed)
 
 ## Key Conventions
 
@@ -131,7 +130,7 @@ pip install -e '.[dev]'
 # Run linter
 ruff check .
 
-# Run formatter
+# Apply the automatic lint fixes
 ruff check --fix .
 
 # Run type checker
@@ -141,20 +140,26 @@ mypy src/
 pytest
 
 # Run exercise tests specifically
-pytest tests/exercises/
+pytest topics/
 ```
 
 ## Algorithm Organization
 
 The repository maintains one implementation per algorithm in `src/ml_from_scratch/`:
-- Optimization algorithms: `optimization.py`
-- Linear models: `linear_models/` (linear_regression.py, logistic_regression.py, etc.)
-- Naive Bayes: `naive_bayes/`
-- SVM: `svm/`
-- Decision trees: `trees/`
-- Clustering: `clustering/` (kmeans.py, gmm.py)
-- Neural networks: `neural_networks/` and `pinn/`
-- Pipeline utilities: `pipeline/` and `production/`
+- Optimization: `ch03_gradient_descent/optimization.py`
+- Linear regression: `ch04_linear_regression/linear_regression.py`
+- Scaling, imputation, polynomial features: `ch05_multiple_polynomial_regression/preprocessing.py`
+- Ridge, lasso, elastic net: `ch06_regularized_regression/regularized_regression.py`
+- Logistic regression: `ch07_logistic_regression/logistic_regression.py`
+- Naive Bayes: `ch08_naive_bayes/naive_bayes.py`
+- SVM: `ch09_svm/svm.py`
+- Decision trees: `ch10_decision_trees/trees.py`
+- K-means: `ch11_kmeans_clustering/clustering.py`
+- Gaussian mixtures: `ch12_gaussian_mixture/clustering.py`
+- Neural networks: `ch13_neural_networks/neural_networks.py`
+- Physics-informed networks: `ch14_pinn/pinn.py`
+- Pipelines: `ch15_pipelines_production/pipeline.py`
+- Production tools: `ch16_production_software/production.py`
 
 Exercises import from these maintained modules rather than duplicating implementations.
 
@@ -192,9 +197,9 @@ Each exercise follows this structure:
 ## Quality Gates
 
 Before considering work complete:
-1. All 83 exercises present exactly once (no Chapter 13 duplicate)
+1. All 89 exercises present exactly once (84 from the book, 5 repository extras)
 2. Every exercise has documented starter, solution, and passing tests
-3. Formatting, linting, and type checks pass
+3. Linting and type checks pass
 4. At least one representative solution from each topic executes successfully
 5. All notebooks are valid JSON and representative ones execute
 6. All active manuscript code routes resolve

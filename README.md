@@ -1,210 +1,46 @@
 # ML Algorithms From Scratch
 
-A learning-oriented Python codebase accompanying *Building Machine Learning
-Algorithms from First Principles*. The repository combines mathematical
-explanations, NumPy-based implementations, teaching notebooks, and tested
-exercise solutions.
+Companion code for *Building Machine Learning Algorithms from First Principles*:
+NumPy implementations of the book's algorithms, chapter notebooks, and 89
+exercises with starters, solutions and tests.
 
-## What Is Included
+## Install
 
-The maintained implementation package is under `src/ml_from_scratch/` and is
-organized by chapter:
-- Chapter 16: Production software
+You need Python 3.10 or newer. These are the steps of the book's *Getting
+Started* pages.
 
-The public convenience API is exported from
-`src/ml_from_scratch/__init__.py`. Implementations use NumPy and follow
-scikit-learn-style interfaces where appropriate, including `fit`, `predict`,
-`score`, and `get_params`/`set_params` support for selected estimators.
-
-## Repository Layout
-
-```text
-src/ml_from_scratch/              Maintained implementations and utilities
-src/ml_from_scratch/chXX_*/       Chapter modules and chapter-local notebooks
-topics/chXX_*/exercises/          89 starter/solution exercise units
-tests/                            Unit, invariant, parity, and smoke tests
-figures/generated/chXX_*/         Generated chapter figures
-figures/book/                     Figures used by the manuscript
-Book/                             LaTeX manuscript and chapter sources
-scripts/                          Exercise, route, and figure tooling
-data/                             Data documentation and data files only
-docs/                             Learning paths and project documentation
-```
-
-Each exercise normally contains:
-
-```text
-starter.py
-solution.py
-README.md
-
-```
-
-## Installation
-
-The project requires Python 3.10 or newer. The recommended development setup
-installs the package in editable mode with its development tools:
+**1. Download the repository.**
 
 ```bash
-pip install -e ".[dev]"
+git clone https://github.com/codewithdark-git/ML-Algorithms-From-Scratch.git
+cd ML-Algorithms-From-Scratch
 ```
 
-PINN functionality has an optional PyTorch dependency:
+**2. Create a virtual environment, then activate it.** Activate it again in
+every new terminal.
 
 ```bash
-pip install -e ".[dev,pinn]"
+python -m venv .venv
+source .venv/bin/activate        # macOS and Linux
+.venv\Scripts\Activate.ps1       # Windows PowerShell
 ```
 
-The package can then be imported from any Python process:
-
-```python
-from ml_from_scratch import LinearRegression, KMeans, LogisticRegression
-```
-
-## Learning Workflow
-
-1. Read the relevant chapter in `Book/chapters/`.
-2. Open the notebook in the matching `src/ml_from_scratch/chXX_*/notebooks/`
-   directory.
-3. Work through the corresponding exercise in `topics/`.
-4. Compare the starter and solution implementations.
-5. Run the focused exercise test and the broader test suite.
-
-The exercise runner supports starter and solution variants:
+**3. Install the packages.**
 
 ```bash
-python scripts/run_exercise.py --chapter 3 --exercise 1 --variant starter
-python scripts/run_exercise.py --chapter 3 --exercise 1 --variant solution
+python -m pip install -e ".[dev]"
 ```
 
-## Validation Commands
+To check the setup, run `python -m pytest tests`. It takes a few minutes and
+should report no failures.
 
-Run commands from the repository root:
+Exercise 14.6 also uses PyTorch, which is a large download. Install it when you
+get there: `python -m pip install -e ".[pinn]"`.
 
-```bash
-# Verify all 89 exercises and required resources
-python scripts/check_exercise_coverage.py
+Run every command and listing from the repository root, so that paths such as
+`data/raw/heart.csv` resolve.
 
-# Verify manuscript codepath references
-python scripts/check_book_routes.py
-
-# Run the complete configured test suite
-python -m pytest
-
-# Run quality checks
-ruff check .
-mypy src/
-```
-
-Useful focused test commands include:
-
-```bash
-python -m pytest tests/unit/ -v
-python -m pytest tests/invariants/ tests/parity/ tests/smoke/ -v
-python -m pytest topics/ch03_gradient_descent/ -v
-```
-
-## Development Notes
-- Put maintained algorithm logic in `src/ml_from_scratch/`; exercises should
-- Keep notebooks focused on explanation, visualization, and calls into the
-- Generated figures belong under `figures/generated/` and manuscript figures
-  under `figures/book/`.
-
-## Contributing
-
-Contributions are welcome. New algorithms, exercises, tests, documentation,
-and notebook improvements should follow the existing chapter and exercise
-structure. Before submitting changes, run the relevant focused tests plus the
-coverage and manuscript route checks.
-
-## License
-
-# ML Algorithms From Scratch
-
-This repository accompanies *Building Machine Learning Algorithms from First
-Principles*. It is a learning-oriented Python codebase with mathematical
-explanations, NumPy implementations, chapter notebooks, exercise solutions,
-and automated tests.
-
-## Project Scope
-
-The maintained implementation package is `src/ml_from_scratch/`. It covers
-the following chapters and topics:
-
-| Chapter | Topic |
-|---------|-------|
-| 2 | Python, NumPy, mathematics, and probability prerequisites |
-| 3 | Gradient descent and optimization |
-| 4 | Linear regression |
-| 5 | Multiple and polynomial regression |
-| 6 | Ridge, Lasso, and Elastic Net regression |
-| 7 | Logistic regression |
-| 8 | Naive Bayes |
-| 9 | Support vector machines |
-| 10 | Decision trees |
-| 11 | K-Means clustering |
-| 12 | Gaussian mixture models |
-| 13 | Neural networks |
-| 14 | Physics-informed neural networks |
-| 15 | Pipelines and cross-validation |
-| 16 | Production software and model operations |
-
-Implementations are organized in chapter packages such as
-`ml_from_scratch.ch03_gradient_descent` and
-`ml_from_scratch.ch12_gaussian_mixture`. Common datasets, metrics,
-preprocessing, validation, randomness, and plotting utilities are also
-provided. The package root exposes the main public APIs for convenient use.
-
-## Repository Layout
-
-```text
-src/ml_from_scratch/
-    ch02_prerequisites/              Chapter modules and notebooks
-    ch03_gradient_descent/
-    ...
-    ch16_production_software/
-    datasets/                         Dataset generators and loaders
-    metrics/                          Regression, classification, and clustering metrics
-    utils/                            Plotting and shared helpers
-topics/                               89 chapter exercises
-    chXX_*/exercises/exNN_*/           Starter, solution, README, and focused test
-tests/                                Unit, invariant, parity, and smoke tests
-figures/generated/chXX_*/             Generated chapter figures
-figures/book/                         Manuscript figures
-figures/assets/                       Shared figure assets
-Book/                                 LaTeX manuscript sources
-scripts/                              Exercise, route, figure, and learning tools
-data/                                 Data documentation and data files
-docs/                                 Learning paths and project documentation
-pyproject.toml                        Package metadata and tool configuration
-```
-
-Teaching notebooks live beside their chapter implementation, for example:
-`src/ml_from_scratch/ch02_prerequisites/notebooks/`. The repository currently
-contains 36 notebooks. Exercise notebooks are not required; the canonical
-exercise files are Python starter and solution files under `topics/`.
-
-## Installation
-
-Python 3.10 or newer is required. Install the package and development tools
-from the repository root:
-
-```bash
-pip install -e ".[dev]"
-```
-
-The optional `pinn` extra installs PyTorch for PINN workflows:
-
-```bash
-pip install -e ".[dev,pinn]"
-```
-
-The runtime dependencies include NumPy, SciPy, Matplotlib, scikit-learn, and
-pandas. Development dependencies include pytest, ruff, mypy, and Jupyter.
-
-## Quick Start
-
-Import maintained algorithms from the package:
+## Quick start
 
 ```python
 import numpy as np
@@ -214,89 +50,106 @@ from ml_from_scratch import LinearRegression
 X = np.array([[1.0], [2.0], [3.0]])
 y = np.array([3.0, 5.0, 7.0])
 
-model = LinearRegression().fit(X, y)
-predictions = model.predict(X)
-print(predictions)
+model = LinearRegression(learning_rate=0.1, n_iters=2000).fit(X, y)
+print(model.predict(np.array([[4.0]])))  # about 9
 ```
 
-Run an exercise variant with the exercise runner:
+Not sure where to start? Take the self-check from Chapter 2:
 
 ```bash
+python scripts/self_assess.py
+```
+
+## Work through an exercise
+
+```bash
+# See what is available
+python scripts/list_exercises.py --chapter 3
+
+# Edit the TODOs in starter.py, then run it
 python scripts/run_exercise.py --chapter 3 --exercise 1 --variant starter
+
+# Compare with the reference solution
 python scripts/run_exercise.py --chapter 3 --exercise 1 --variant solution
+
+# Run the exercise's tests (they check solution.py)
+python -m pytest topics/ch03_gradient_descent/exercises/ex01_unified_optimizer
 ```
 
-Start Jupyter from the repository root and open a notebook from the matching
-chapter package:
+The 89 exercises cover Chapters 3 to 16: 84 come from the book, and Exercise 7
+of Chapters 8, 9, 14, 15 and 16 is a repository extra.
+[docs/LEARNING_PATHS.md](docs/LEARNING_PATHS.md) shows which chapters build on
+which.
 
-```bash
-jupyter lab
+## Layout
+
+```text
+src/ml_from_scratch/chNN_topic/   The maintained code and notebooks for a chapter
+topics/chNN_topic/exercises/      README, starter, solution and test per exercise
+tests/                            Unit, invariant, scikit-learn parity and smoke tests
+scripts/                          Command-line helpers (see below)
+data/raw/heart.csv                The heart disease data used in the book
+figures/generated/                Plots written by the exercise solutions (not in Git)
+docs/                             Learning paths
 ```
 
-## Learning Workflow
+| Chapter | Topic | Main names in `ml_from_scratch` |
+|---|---|---|
+| 2 | Prerequisites | notebooks only |
+| 3 | Gradient descent | `gradient_descent`, `MomentumOptimizer` |
+| 4 | Linear regression | `LinearRegression` |
+| 5 | Multiple and polynomial regression | `StandardScaler`, `PolynomialFeatures`, `train_test_split` |
+| 6 | Regularized regression | `RidgeRegression`, `LassoRegression`, `ElasticNetRegression` |
+| 7 | Logistic regression | `LogisticRegression` |
+| 8 | Naive Bayes | `GaussianNB`, `MultinomialNB`, `BernoulliNB` |
+| 9 | Support vector machines | `LinearSVM`, `KernelSVM` |
+| 10 | Decision trees | `DecisionTreeClassifier`, `DecisionTreeRegressor` |
+| 11 | K-means | `KMeans` |
+| 12 | Gaussian mixtures | `GaussianMixture` |
+| 13 | Neural networks | `MLPClassifier`, `MLPRegressor` |
+| 14 | Physics-informed networks | `PINNBase`, `PoissonEquation1D`, `HeatEquation1D` |
+| 15 | Pipelines | `Pipeline`, `cross_val_score`, `StratifiedKFold` |
+| 16 | Production | `ModelMonitor`, `ModelSerializer`, `ExperimentTracker` |
 
-1. Read the relevant chapter in `Book/chapters/`.
-2. Review the chapter README and notebook under `src/ml_from_scratch/`.
-3. Work through the matching exercise in `topics/`.
-4. Compare the starter and solution implementations.
-5. Run the focused test, then the broader checks.
+In `data/raw/heart.csv`, `target = 1` means *no* disease. The book, the
+exercises and `load_heart_disease()` recode it so that 1 means disease.
 
-The prerequisite notebooks in `topics/ch02_prerequisites/` introduce Python,
-NumPy, linear algebra, and probability before Chapter 3.
+## Scripts
 
-## Validation
+Each script has a `--help` option.
 
-Run these commands from the repository root:
+| Script | What it does |
+|---|---|
+| `list_exercises.py` | Lists the exercises |
+| `run_exercise.py` | Runs one starter or solution |
+| `self_assess.py` | Recommends a learning path |
+| `beginner_tour.py` | Walks through five starter exercises |
+| `algorithm_comparison.py` | Compares the models on one dataset |
+| `production_demo.py` | Trains, checks, saves and monitors one model |
+| `regenerate_figures.py` | Rebuilds the plots in `figures/generated/` |
+| `new_exercise.py` | Creates the files for a new exercise |
+| `check_exercise_coverage.py` | Checks that all 89 exercises are complete |
+| `check_book_routes.py` | Checks the code paths printed in the manuscript (authors only) |
+
+## Test and lint
 
 ```bash
-# Check the 89-exercise inventory and required files
-python scripts/check_exercise_coverage.py
-
-# Check manuscript codepath references
-python scripts/check_book_routes.py
-
-# Run all tests configured in pyproject.toml
-python -m pytest
-
-# Run static quality checks
+python -m pytest -m "not slow"    # quick checks
+python -m pytest                  # everything, including the slow tests
 ruff check .
 mypy src/
 ```
 
-Useful focused commands:
-
-```bash
-python -m pytest tests/unit/ -v
-python -m pytest tests/invariants/ tests/parity/ tests/smoke/ -v
-python -m pytest topics/ch03_gradient_descent/ -v
-```
-
-The coverage checker expects 89 exercises across Chapters 3-16. The book route
-checker validates the manuscript's 46 `\\codepath{}` references.
-
-## Development Conventions
-
-- Keep maintained algorithm logic in `src/ml_from_scratch/`.
-- Keep exercises educational and import maintained code instead of duplicating
-  package implementations.
-- Use `numpy.random.default_rng(random_state)` for reproducible stochastic
-  behavior.
-- Shuffle features and targets together; never shuffle them independently.
-- Keep notebooks focused on explanation, visualization, and calls into the
-  maintained package.
-- Store generated figures under `figures/generated/` and manuscript figures
-  under `figures/book/`.
-- Add focused tests for mathematical behavior, edge cases, and public API
-  contracts when changing an implementation.
-
 ## Contributing
 
-Contributions are welcome. New algorithms, exercises, tests, notebooks, and
-documentation should follow the existing chapter structure. Before opening a
-pull request, run the relevant tests together with the exercise coverage and
-manuscript route checks.
+- Put algorithm code in `src/ml_from_scratch/`; exercises import it.
+- Seed all randomness with `numpy.random.default_rng(random_state)`.
+- In an exercise test, use the `solution` and `starter` fixtures from
+  `topics/conftest.py`. Do not write `from solution import ...`: Python would
+  reuse the first `solution.py` it loaded for every exercise.
+- Run the commands above before you open a pull request.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). The heart disease data has its own license, given in
+[data/README.md](data/README.md).
