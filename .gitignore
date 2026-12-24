@@ -8,6 +8,19 @@ __pycache__/
 
 
 Book/
+figures/book/
+
+# Written by the exercise solutions and scripts (build/ is listed below).
+# Do not ignore data/raw/: it holds the heart disease data every chapter needs.
+figures/generated/
+
+# Saved models, for example from a notebook run
+*.pkl
+
+# Plots, animations and files that the chapter notebooks write next to themselves
+src/ml_from_scratch/*/notebooks/images/
+src/ml_from_scratch/*/notebooks/*.gif
+src/ml_from_scratch/*/notebooks/model_metadata.json
 
 # Distribution / packaging
 .Python

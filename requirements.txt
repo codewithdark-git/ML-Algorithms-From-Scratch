@@ -1,5 +1,8 @@
-numpy>=1.21.0
-pandas>=1.3.0
-matplotlib>=3.4.0
-scikit-learn>=1.0.0
-
+# Runtime dependencies, the same as in pyproject.toml.
+# To develop or run the tests, use: pip install -e ".[dev]"
+numpy>=1.26
+scipy>=1.11
+matplotlib>=3.8
+scikit-learn>=1.4
+pandas>=2.0
+pyyaml>=6.0

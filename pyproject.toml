@@ -1,14 +1,18 @@
 [project]
 name = "ml-from-scratch"
 version = "0.2.0"
-description = "Companion codebase for *Building Machine Learning Algorithms from First Principles*"
+description = "Companion code for *Building Machine Learning Algorithms from First Principles*"
+readme = "README.md"
 requires-python = ">=3.10"
+license = { file = "LICENSE" }
+# Keep requirements.txt in step with this list.
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "matplotlib>=3.8",
     "scikit-learn>=1.4",
     "pandas>=2.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -16,8 +20,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.4",
     "mypy>=1.9",
-    "jupyter>=1.1",
+    "jupyter>=1.0",
 ]
+# PyTorch is needed only for the automatic-differentiation part of Chapter 14.
 pinn = [
     "torch>=2.1",
 ]
@@ -32,15 +37,33 @@ include = ["ml_from_scratch*"]
 
 [tool.ruff]
 line-length = 100
+target-version = "py310"
+extend-exclude = ["Book"]
+
+[tool.ruff.lint.per-file-ignores]
+# The TYPE_CHECKING block re-exports the lazily loaded public names.
+"src/ml_from_scratch/__init__.py" = ["F401"]
+# Teaching notebooks import a module in the cell that first uses it.
+"*.ipynb" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ml_from_scratch"]
+
+[tool.mypy]
+# Recent NumPy stubs use Python 3.12 syntax, so type-check for that version.
+python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = ["matplotlib.*", "pandas.*", "scipy.*", "sklearn.*", "torch.*", "yaml.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests/unit", "tests/invariants", "tests/parity", "tests/smoke", "topics"]
-pythonpath = ["src"]
+testpaths = ["tests", "topics"]
+pythonpath = ["src", "scripts"]
 addopts = "-ra --strict-markers"
 markers = [
-    "slow: tests that take more than a few seconds",
-    "parity: compares a from-scratch estimator to a sklearn baseline",
-    "invariant: structural or mathematical invariant tests",
-    "smoke: end-to-end smoke tests",
+    "slow: takes more than a few seconds (skip with -m 'not slow')",
+    "parity: compares a from-scratch estimator with scikit-learn",
+    "invariant: structural or mathematical property",
+    "smoke: scripts, public names and exercise folders",
 ]
-python_files = ["test_*.py", "test_ch*_ex*.py"]
