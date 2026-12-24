@@ -1,29 +1,41 @@
-"""Linear Regression implementation."""
+"""Linear Regression (Chapter 4)."""
+
+from __future__ import annotations
 
 import numpy as np
-from typing import Optional
+
 from .base import BaseLinearModel
 
 
 class LinearRegression(BaseLinearModel):
     """
-    Linear Regression using gradient descent or normal equation.
-    
+    Ordinary least-squares linear regression.
+
+    Minimizes the mean squared error with the 1/2 convention,
+    ``J(w) = (1 / (2 n)) * ||X w - y||^2``, either by gradient descent
+    (:meth:`fit`) or in closed form (:meth:`fit_normal_equation`).
+
     Parameters
     ----------
     fit_intercept : bool, default=True
-        Whether to calculate intercept.
+        Whether to learn an intercept.
     learning_rate : float, default=0.01
         Step size for gradient descent.
     n_iters : int, default=1000
-        Number of iterations for gradient descent.
+        Number of iterations (epochs when ``batch_size`` is set).
     batch_size : int, optional
-        Batch size. None = batch GD, 1 = SGD, >1 = mini-batch.
+        ``None`` = batch GD, ``1`` = SGD, ``k > 1`` = mini-batch GD.
+    tol : float, optional
+        Stop early when the cost changes by less than ``tol``.
+    lr_schedule : str, default="constant"
+        Learning-rate schedule (see ``learning_rate_schedule``).
     verbose : bool, default=False
         Print progress.
     random_state : int, optional
-        Random seed.
-        
+        Seed for mini-batch shuffling.
+    n_iterations : int, optional
+        Alias for ``n_iters``.
+
     Attributes
     ----------
     coef_ : ndarray, shape (n_features,)
@@ -31,61 +43,28 @@ class LinearRegression(BaseLinearModel):
     intercept_ : float
         Intercept (bias) term.
     weights_ : ndarray
-        Full weight vector (includes intercept if fit_intercept=True).
-    cost_history_ : list
-        Cost at each iteration.
+        Full weight vector (intercept first if ``fit_intercept=True``).
+    cost_history_ : list of float
+        Cost after each iteration.
+    n_iter_ : int
+        Iterations actually run.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> X = np.arange(10.0).reshape(-1, 1)
+    >>> y = 3 * X.ravel() + 2
+    >>> model = LinearRegression().fit_normal_equation(X, y)
+    >>> round(model.coef_[0], 6), round(model.intercept_, 6)
+    (3.0, 2.0)
     """
-    
-    def __init__(
-        self,
-        fit_intercept: bool = True,
-        learning_rate: float = 0.01,
-        n_iters: int = 1000,
-        batch_size: Optional[int] = None,
-        verbose: bool = False,
-        random_state: Optional[int] = None,
-    ):
-        super().__init__(
-            fit_intercept=fit_intercept,
-            learning_rate=learning_rate,
-            n_iters=n_iters,
-            batch_size=batch_size,
-            verbose=verbose,
-            random_state=random_state,
-        )
-    
-    def _compute_gradient(
-        self, X: np.ndarray, y: np.ndarray, weights: np.ndarray
-    ) -> np.ndarray:
-        """Compute gradient of MSE cost function."""
-        n_samples = X.shape[0]
-        predictions = X @ weights
-        errors = predictions - y
-        gradient = X.T @ errors / n_samples
-        return gradient
-    
-    def _compute_cost(
-        self, X: np.ndarray, y: np.ndarray, weights: np.ndarray
-    ) -> float:
-        """Compute MSE cost (with 1/2 factor)."""
-        n_samples = X.shape[0]
-        predictions = X @ weights
-        errors = predictions - y
-        return np.sum(errors ** 2) / (2 * n_samples)
-    
-    def get_params(self, deep: bool = True) -> dict:
-        """Get parameters for sklearn compatibility."""
-        return {
-            "fit_intercept": self.fit_intercept,
-            "learning_rate": self.learning_rate,
-            "n_iters": self.n_iters,
-            "batch_size": self.batch_size,
-            "verbose": self.verbose,
-            "random_state": self.random_state,
-        }
-    
-    def set_params(self, **params) -> "LinearRegression":
-        """Set parameters for sklearn compatibility."""
-        for key, value in params.items():
-            setattr(self, key, value)
-        return self
+
+    def _compute_gradient(self, X: np.ndarray, y: np.ndarray, weights: np.ndarray) -> np.ndarray:
+        """Gradient of the half-MSE cost: X^T (X w - y) / n."""
+        errors = X @ weights - y
+        return X.T @ errors / X.shape[0]
+
+    def _compute_cost(self, X: np.ndarray, y: np.ndarray, weights: np.ndarray) -> float:
+        """Half mean squared error, (1 / 2n) * sum((X w - y)^2)."""
+        errors = X @ weights - y
+        return float(np.sum(errors**2) / (2 * X.shape[0]))
