@@ -21,6 +21,8 @@ figures/generated/
 src/ml_from_scratch/*/notebooks/images/
 src/ml_from_scratch/*/notebooks/*.gif
 src/ml_from_scratch/*/notebooks/model_metadata.json
+# The digits that NN-from-scratch.ipynb downloads (73 MB)
+src/ml_from_scratch/ch13_neural_networks/notebooks/data.csv
 
 # Distribution / packaging
 .Python
