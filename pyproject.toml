@@ -40,6 +40,10 @@ line-length = 100
 target-version = "py310"
 extend-exclude = ["Book"]
 
+[tool.ruff.lint]
+# Named here because the default rules change between Ruff versions.
+select = ["E4", "E7", "E9", "F"]
+
 [tool.ruff.lint.per-file-ignores]
 # The TYPE_CHECKING block re-exports the lazily loaded public names.
 "src/ml_from_scratch/__init__.py" = ["F401"]
