@@ -29,7 +29,7 @@ def check_array(
     validated : ndarray
         Validated array.
     """
-    arr = np.asarray(array, dtype=dtype)
+    arr: np.ndarray = np.asarray(array, dtype=dtype)
     
     if arr.ndim == 0:
         arr = arr.reshape(1, 1)

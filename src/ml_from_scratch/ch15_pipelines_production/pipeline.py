@@ -245,7 +245,7 @@ class KFold(BaseEstimator):
         """Yield ``(train indices, test indices)`` for each fold."""
         n_samples = len(X)
         self._check_n_splits(n_samples)
-        indices = np.arange(n_samples)
+        indices: np.ndarray = np.arange(n_samples)
         if self.shuffle:
             indices = np.random.default_rng(self.random_state).permutation(indices)
         folds = np.array_split(indices, self.n_splits)
