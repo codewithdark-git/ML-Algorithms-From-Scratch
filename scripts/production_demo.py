@@ -1,271 +1,152 @@
 #!/usr/bin/env python
-"""
-Production ML pipeline demo for expert learners.
+"""Train, evaluate, save and monitor one model (Chapters 15 and 16 in one script).
 
 Usage:
-    python scripts/production_demo.py --config config/production.yaml
+    python scripts/production_demo.py
+    python scripts/production_demo.py --write-config my_run.yaml
+    python scripts/production_demo.py --config my_run.yaml
+
+The model file and the run log go to ``build/production_demo/`` (ignored by git)
+unless ``--output-dir`` says otherwise.
 """
 
+from __future__ import annotations
+
 import argparse
+import copy
 import sys
-import yaml
 from pathlib import Path
+from typing import Any
 
-# Add src to path
-sys.path.insert(0, "src")
+import numpy as np
+import yaml
 
+from _common import ROOT
 from ml_from_scratch import (
-    LogisticRegression, StandardScaler, train_test_split,
-    cross_val_score, accuracy_score,
+    ExperimentTracker,
+    LogisticRegression,
+    ModelMonitor,
+    ModelSerializer,
+    Pipeline,
+    StandardScaler,
+    accuracy_score,
+    cross_val_score,
+    f1_score,
     make_classification,
+    precision_score,
+    recall_score,
+    train_test_split,
 )
-from ml_from_scratch.pipeline import Pipeline
-from ml_from_scratch.production import ModelMonitor, ModelSerializer, ExperimentTracker
+
+DEFAULT_CONFIG: dict[str, dict[str, Any]] = {
+    "data": {"n_samples": 2000, "n_features": 20, "n_informative": 10, "random_state": 42},
+    "split": {"test_size": 0.2, "random_state": 42},
+    "model": {"learning_rate": 0.1, "n_iters": 500, "C": 1.0},
+    "cross_validation": {"cv": 5, "random_state": 42},
+    "monitoring": {"drift_threshold": 0.3, "simulated_shift": 1.0},
+}
 
 
-def load_config(config_path: str) -> dict:
-    """Load YAML configuration."""
-    with open(config_path, 'r') as f:
-        return yaml.safe_load(f)
+def load_config(path: Path) -> dict[str, dict[str, Any]]:
+    """Defaults, updated section by section with the values in a YAML file."""
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    for section, values in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items():
+        if section not in config:
+            raise ValueError(f"unknown section {section!r}; use one of {sorted(config)}")
+        config[section].update(values or {})
+    return config
 
 
-def create_sample_config() -> dict:
-    """Create a sample production config."""
-    return {
-        "data": {
-            "source": "synthetic",
-            "n_samples": 10000,
-            "n_features": 50,
-            "test_size": 0.2,
-            "random_state": 42,
-        },
-        "preprocessing": {
-            "scaler": "StandardScaler",
-            "imputer": None,
-        },
-        "model": {
-            "type": "LogisticRegression",
-            "params": {
-                "max_iter": 1000,
-                "learning_rate": 0.01,
-                "verbose": True,
-            },
-        },
-        "training": {
-            "cv_folds": 5,
-            "stratified": True,
-            "scoring": "accuracy",
-        },
-        "validation": {
-            "threshold": 0.5,
-            "metrics": ["accuracy", "precision", "recall", "f1"],
-        },
-        "monitoring": {
-            "drift_threshold": 0.1,
-            "performance_threshold": 0.05,
-            "reference_window": 1000,
-        },
-        "deployment": {
-            "serialization": "joblib",
-            "version": "1.0.0",
-        },
-    }
+def run_pipeline(config: dict[str, dict[str, Any]], output_dir: Path) -> dict[str, Any]:
+    """Run every step once and return the numbers that are printed."""
+    print("1. Data")
+    X, y = make_classification(**config["data"])
+    X_train, X_test, y_train, y_test = train_test_split(X, y, **config["split"])
+    print(f"   {len(y_train)} training rows, {len(y_test)} test rows, {X.shape[1]} features")
 
+    print("2. Cross-validation on the training rows (the scaler is refitted in every fold)")
 
-def run_pipeline(config: dict) -> dict:
-    """Run the full production pipeline."""
-    results = {}
-    
-    print("🚀 PRODUCTION ML PIPELINE DEMO")
-    print("=" * 60)
-    
-    # 1. Data Loading
-    print("\n📊 1. DATA LOADING")
-    print("-" * 40)
-    data_cfg = config["data"]
-    if data_cfg["source"] == "synthetic":
-        X, y = make_classification(
-            n_samples=data_cfg["n_samples"],
-            n_features=data_cfg["n_features"],
-            n_classes=2,
-            n_informative=data_cfg["n_features"] // 2,
-            random_state=data_cfg["random_state"],
+    def make_pipeline() -> Pipeline:
+        return Pipeline(
+            [("scaler", StandardScaler()), ("model", LogisticRegression(**config["model"]))]
         )
-    print(f"   Loaded: X={X.shape}, y={y.shape}")
-    results["data_shape"] = X.shape
-    
-    # 2. Train/Test Split
-    print("\n2. TRAIN/TEST SPLIT")
-    print("-" * 40)
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y,
-        test_size=data_cfg["test_size"],
-        random_state=data_cfg["random_state"],
+
+    scores = cross_val_score(
+        make_pipeline(), X_train, y_train, scoring="accuracy", **config["cross_validation"]
     )
-    print(f"   Train: {X_train.shape}, Test: {X_test.shape}")
-    results["split"] = {"train": X_train.shape, "test": X_test.shape}
-    
-    # 3. Preprocessing
-    print("\n🔧 3. PREPROCESSING")
-    print("-" * 40)
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
-    print(f"   Scaled features (mean≈0, std≈1)")
-    results["preprocessing"] = "StandardScaler"
-    
-    # 4. Model Training
-    print("\n🤖 4. MODEL TRAINING")
-    print("-" * 40)
-    model_cfg = config["model"]
-    model = LogisticRegression(**model_cfg["params"])
-    
-    # Cross-validation
-    train_cfg = config["training"]
-    cv_scores = cross_val_score(
-        model, X_train_scaled, y_train,
-        cv=train_cfg["cv_folds"],
-        scoring=train_cfg["scoring"],
-    )
-    print(f"   CV Scores: {cv_scores}")
-    print(f"   Mean CV: {cv_scores.mean():.4f} (+/- {cv_scores.std()*2:.4f})")
-    results["cv_scores"] = cv_scores.tolist()
-    results["cv_mean"] = float(cv_scores.mean())
-    results["cv_std"] = float(cv_scores.std())
-    
-    # Final training
-    model.fit(X_train_scaled, y_train)
-    print(f"   Final model trained")
-    results["model_trained"] = True
-    
-    # 5. Evaluation
-    print("\n📈 5. EVALUATION")
-    print("-" * 40)
-    y_pred = model.predict(X_test_scaled)
-    y_proba = model.predict_proba(X_test_scaled)
-    
-    from ml_from_scratch.metrics import precision_score, recall_score, f1_score
-    acc = accuracy_score(y_test, y_pred)
-    prec = precision_score(y_test, y_pred, average='binary')
-    rec = recall_score(y_test, y_pred, average='binary')
-    f1 = f1_score(y_test, y_pred, average='binary')
-    
-    print(f"   Accuracy:  {acc:.4f}")
-    print(f"   Precision: {prec:.4f}")
-    print(f"   Recall:    {rec:.4f}")
-    print(f"   F1:        {f1:.4f}")
-    results["test_metrics"] = {
-        "accuracy": acc, "precision": prec, "recall": rec, "f1": f1
+    print(f"   accuracy {scores.mean():.3f} +/- {scores.std():.3f} over {len(scores)} folds")
+
+    print("3. Final fit and test scores")
+    pipeline = make_pipeline().fit(X_train, y_train)
+    y_pred = pipeline.predict(X_test)
+    metrics = {
+        "accuracy": float(accuracy_score(y_test, y_pred)),
+        "precision": float(precision_score(y_test, y_pred)),
+        "recall": float(recall_score(y_test, y_pred)),
+        "f1": float(f1_score(y_test, y_pred)),
     }
-    
-    # 6. Monitoring Setup
-    print("\n🔍 6. MONITORING SETUP")
-    print("-" * 40)
-    monitor_cfg = config["monitoring"]
-    monitor = ModelMonitor(
-        model=model,
-        reference_data=X_train_scaled[:monitor_cfg["reference_window"]],
-        drift_threshold=monitor_cfg["drift_threshold"],
-    )
-    print(f"   ModelMonitor initialized")
-    print(f"   Drift threshold: {monitor_cfg['drift_threshold']}")
-    results["monitoring"] = "ModelMonitor initialized"
-    
-    # Simulate drift detection
-    print("\n   Simulating prediction logging...")
-    for i in range(5):
-        idx = i * 100
-        monitor.log_prediction(X_test_scaled[idx:idx+1], y_pred[idx:idx+1])
-    alert = monitor.check_drift()
-    print(f"   Drift check: {'⚠️ ALERT' if alert else 'OK'}")
-    results["drift_alert"] = bool(alert)
-    
-    # 7. Serialization
-    print("\n💾 7. MODEL SERIALIZATION")
-    print("-" * 40)
-    serializer = ModelSerializer()
-    deploy_cfg = config["deployment"]
-    model_path = f"models/production_model_v{deploy_cfg['version']}.pkl"
-    Path("models").mkdir(exist_ok=True)
-    serializer.save(model, model_path)
-    print(f"   Saved to: {model_path}")
-    results["model_path"] = model_path
-    
-    # Verify load
-    loaded_model = serializer.load(model_path)
-    y_pred_loaded = loaded_model.predict(X_test_scaled)
-    assert (y_pred == y_pred_loaded).all()
-    print(f"   Load verified: predictions match")
-    
-    # 8. Experiment Tracking
-    print("\n📝 8. EXPERIMENT TRACKING")
-    print("-" * 40)
-    tracker = ExperimentTracker(experiment_name="production_demo")
-    run_id = tracker.log_run(
-        params=config,
-        metrics=results["test_metrics"],
-        artifacts={"model": model_path},
-    )
-    print(f"   Run logged: {run_id}")
-    results["experiment_run_id"] = run_id
-    
-    print("\n" + "=" * 60)
-    print("PRODUCTION PIPELINE COMPLETE")
-    print("=" * 60)
-    print(f"   Model: {model_cfg['type']}")
-    print(f"   CV Score: {results['cv_mean']:.4f}")
-    print(f"   Test F1: {results['test_metrics']['f1']:.4f}")
-    print(f"   Model saved: {model_path}")
-    print(f"   Experiment: {run_id}")
-    
-    return results
+    print("   " + ", ".join(f"{name} {value:.3f}" for name, value in metrics.items()))
+
+    print("4. Save the classifier, load it again and compare predictions")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_path = output_dir / "model.pkl"
+    ModelSerializer.save(pipeline.named_steps["model"], str(model_path), metadata=metrics)
+    reloaded = ModelSerializer.load(str(model_path))
+    X_test_scaled = pipeline.transform(X_test)
+    same = bool(np.array_equal(reloaded.predict(X_test_scaled), y_pred))
+    print(f"   {model_path}: predictions {'match' if same else 'DIFFER'}")
+    if not same:
+        raise RuntimeError("the reloaded model does not reproduce the predictions")
+
+    print("5. Monitoring: new rows like the training data, then rows with one shifted feature")
+    shifted = X_test_scaled.copy()
+    shifted[:, 0] += config["monitoring"]["simulated_shift"]
+    drift = {}
+    for name, rows in (("unchanged", X_test_scaled), ("shifted", shifted)):
+        monitor = ModelMonitor(
+            reference_data=pipeline.transform(X_train),
+            reference_predictions=pipeline.predict(X_train),
+            drift_threshold=config["monitoring"]["drift_threshold"],
+        )
+        monitor.update(rows, reloaded.predict(rows))
+        report = monitor.check_feature_drift()
+        drift[name] = bool(report["drift_detected"])
+        verdict = "DRIFT" if drift[name] else "ok"
+        print(f"   {name:<9} largest mean shift {report['max_drift']:.2f} std: {verdict}")
+
+    print("6. Log the run")
+    tracker = ExperimentTracker("production_demo", storage_dir=str(output_dir / "runs"))
+    run_id = tracker.start_run("logistic_regression", params=config)
+    for name, value in metrics.items():
+        tracker.log_metric(name, value)
+    tracker.end_run()
+    print(f"   {output_dir / 'runs' / f'{run_id}.json'}")
+    return {"cv_mean": float(scores.mean()), "metrics": metrics, "drift": drift, "run_id": run_id}
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Production ML pipeline demo")
-    parser.add_argument("--config", type=str, help="Path to YAML config file")
-    parser.add_argument("--create-config", action="store_true", help="Create sample config file")
-    args = parser.parse_args()
-    
-    if args.create_config:
-        config = create_sample_config()
-        Path("config").mkdir(exist_ok=True)
-        with open("config/production.yaml", 'w') as f:
-            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
-        print("Created config/production.yaml")
-        return
-    
-    if args.config:
-        config = load_config(args.config)
-    else:
-        print("No config provided, using defaults...")
-        config = create_sample_config()
-    
-    run_pipeline(config)
-    
-    print("""
-🎯 EXPERT NEXT STEPS:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Train, evaluate, save and monitor one model")
+    parser.add_argument("--config", type=Path, help="YAML file with settings to change")
+    parser.add_argument("--write-config", type=Path, help="write the default settings and stop")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "build" / "production_demo")
+    args = parser.parse_args(argv)
 
-1. CUSTOMIZE THE CONFIG
-   • Edit config/production.yaml for your use case
-   • Add feature engineering steps
-   • Configure different models
-
-2. EXTEND THE PIPELINE
-   • Add A/B testing (Ch17 ex02)
-   • Implement custom drift detectors (Ch17 ex03)
-   • Add model registry with versioning
-
-3. AUTOMATE WITH CI/CD
-   • See topics/ch16_production_software/exercises/ex07_ci_cd_integration/
-   • GitHub Actions workflow with quality gates
-
-4. DEEP DIVES
-   • Property-based testing: topics/ch16_production_software/exercises/ex05_property_based_test/
-   • Monitoring design: topics/ch16_production_software/exercises/ex03_monitoring_design/
-   • Project structure: topics/ch16_production_software/exercises/ex04_project_reorganization/
-""")
+    if args.write_config:
+        if args.write_config.exists():
+            print(f"Error: {args.write_config} already exists")
+            return 1
+        text = yaml.safe_dump(DEFAULT_CONFIG, sort_keys=False)
+        args.write_config.write_text(text, encoding="utf-8")
+        print(f"Wrote {args.write_config}")
+        return 0
+    try:
+        config = load_config(args.config) if args.config else DEFAULT_CONFIG
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        print(f"Error: cannot use {args.config}: {error}")
+        return 1
+    run_pipeline(config, args.output_dir)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

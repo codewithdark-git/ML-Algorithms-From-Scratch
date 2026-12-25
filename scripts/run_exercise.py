@@ -1,79 +1,71 @@
 #!/usr/bin/env python
-"""
-Run an exercise (starter or solution).
+"""Run the starter or the solution of one exercise.
 
 Usage:
     python scripts/run_exercise.py --chapter 3 --exercise 1 --variant starter
     python scripts/run_exercise.py --chapter 3 --exercise 1 --variant solution
+
+The file runs as ``__main__`` with the repository root as working directory, so
+data paths such as ``data/raw/heart.csv`` resolve and figures are written to
+``figures/generated/``. Figures are saved, not shown; add ``--show`` for windows.
 """
 
+from __future__ import annotations
+
 import argparse
-import importlib.util
+import os
+import runpy
 import sys
-from pathlib import Path
+import traceback
+
+from _common import ROOT, find_exercises, use_utf8_output
 
 
-def run_exercise(chapter: int, exercise: int, variant: str, topics_dir: Path = Path("topics")):
-    """Run a specific exercise variant."""
-    
-    # Find the exercise directory
-    topic_dirs = list(topics_dir.glob(f"ch{chapter:02d}_*"))
-    if not topic_dirs:
-        print(f"Error: No topic directory found for chapter {chapter}")
+def run_exercise(chapter: int, number: int, variant: str) -> int:
+    """Run one exercise file. Returns 0 on success and 1 on any failure."""
+    matches = find_exercises(chapter=chapter, number=number)
+    if not matches:
+        print(f"Error: there is no exercise {chapter}.{number}. See scripts/list_exercises.py.")
         return 1
-    
-    topic_dir = topic_dirs[0]
-    exercises_dir = topic_dir / "exercises"
-    
-    ex_dirs = list(exercises_dir.glob(f"ex{exercise:02d}_*"))
-    if not ex_dirs:
-        print(f"Error: No exercise directory found for chapter {chapter}, exercise {exercise}")
+    path = matches[0].files[variant]
+    if not path.is_file():
+        print(f"Error: {path} does not exist")
         return 1
-    
-    ex_dir = ex_dirs[0]
-    
-    # Determine file to run
-    if variant == "starter":
-        file_path = ex_dir / "starter.py"
-    elif variant == "solution":
-        file_path = ex_dir / "solution.py"
-    else:
-        print(f"Error: Unknown variant '{variant}'. Use 'starter' or 'solution'")
-        return 1
-    
-    if not file_path.exists():
-        print(f"Error: {variant}.py not found at {file_path}")
-        return 1
-    
-    print(f"Running {variant} for Chapter {chapter}, Exercise {exercise}")
-    print(f"File: {file_path}")
-    print("-" * 60)
-    
-    # Load and execute the module
-    spec = importlib.util.spec_from_file_location("exercise", file_path)
-    module = importlib.util.module_from_spec(spec)
-    
+
+    print(f"Running {path.relative_to(ROOT).as_posix()}")
+    print("-" * 60, flush=True)
+    os.chdir(ROOT)
+    old_argv, sys.argv = sys.argv, [str(path)]
     try:
-        spec.loader.exec_module(module)
-        print("-" * 60)
-        print(f"{variant.capitalize()} executed successfully!")
-        return 0
-    except Exception as e:
-        print(f"Error executing {variant}: {e}")
-        import traceback
+        runpy.run_path(str(path), run_name="__main__")
+    except NotImplementedError as error:
+        print(f"Unfinished step: {error or 'NotImplementedError'}")
+        print(f"Open {path.relative_to(ROOT).as_posix()} and fill in the next TODO.")
+        return 1
+    except SystemExit as error:
+        return 0 if error.code in (None, 0) else 1
+    except Exception:  # report the learner's error, whatever it is
         traceback.print_exc()
         return 1
+    finally:
+        sys.argv = old_argv
+    print("-" * 60)
+    print(f"The {variant} ran to the end.")
+    return 0
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Run an exercise")
-    parser.add_argument("--chapter", "-c", type=int, required=True, help="Chapter number")
-    parser.add_argument("--exercise", "-e", type=int, required=True, help="Exercise number")
-    parser.add_argument("--variant", "-v", choices=["starter", "solution"], required=True, help="Variant to run")
-    parser.add_argument("--topics-dir", default="topics", help="Path to topics directory")
-    args = parser.parse_args()
-    
-    return run_exercise(args.chapter, args.exercise, args.variant, Path(args.topics_dir))
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run one exercise")
+    parser.add_argument("--chapter", "-c", type=int, required=True)
+    parser.add_argument("--exercise", "-e", type=int, required=True)
+    parser.add_argument("--variant", "-v", choices=["starter", "solution"], required=True)
+    parser.add_argument("--show", action="store_true", help="open figure windows")
+    args = parser.parse_args(argv)
+
+    use_utf8_output()
+    if not args.show:
+        os.environ.setdefault("MPLBACKEND", "Agg")
+    return run_exercise(args.chapter, args.exercise, args.variant)
 
 
 if __name__ == "__main__":

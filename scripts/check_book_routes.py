@@ -1,214 +1,129 @@
 #!/usr/bin/env python
-"""
-Validate \codepath{} references in book chapters resolve to actual files.
+r"""Check that every \codepath{...} printed in the manuscript points at something real.
+
+The book uses \codepath for four things, and each is checked differently:
+
+- files and folders, given from the repository root, from ``src/ml_from_scratch/``
+  or relative to a chapter folder: the path must exist (``NN`` and ``MM`` are
+  placeholders for a chapter and an exercise number);
+- exercise folders in Appendix B, given by name only: the folder must exist in the
+  chapter named by the last ``Exercise 4.1:`` heading, and carry that number;
+- notebook names without a suffix, as in Appendix C: the notebook must exist;
+- pieces of code such as ``fit_transform``: the text must appear in the package, in
+  an exercise solution or in one of the book's own listings.
 
 Usage:
     python scripts/check_book_routes.py
 """
 
+from __future__ import annotations
+
 import re
 import sys
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
+from _common import ROOT
 
-CODEPATH_PATTERN = re.compile(r'\\codepath\{([^}]+)\}')
-
-
-# Mapping from old book paths to new exercise structure
-PATH_MAPPING = {
-    # Root-level algorithm directories (now in src/ml_from_scratch/chXX_*/)
-    "svm/": "src/ml_from_scratch/ch09_svm/",
-    "clustering/": "src/ml_from_scratch/ch11_kmeans_clustering/",
-    "decision_trees/": "src/ml_from_scratch/ch10_decision_trees/",
-    "naive_bayes/": "src/ml_from_scratch/ch08_naive_bayes/",
-    "gaussian_mixture/": "src/ml_from_scratch/ch12_gaussian_mixture/",
-    "neural_networks/": "src/ml_from_scratch/ch13_neural_networks/",
-    "PINN/": "src/ml_from_scratch/ch14_pinn/",
-    "dimensionality_reduction/": "src/ml_from_scratch/ch05_multiple_polynomial_regression/",
-    "gradient_descent/": "src/ml_from_scratch/ch03_gradient_descent/",
-    "linear_regression/": "src/ml_from_scratch/ch04_linear_regression/",
-    "logistic_regression/": "src/ml_from_scratch/ch07_logistic_regression/",
-    
-    # Chapter 3 - Gradient Descent
-    "gradient_descent/exercises/": "topics/ch03_gradient_descent/exercises/",
-    "gradient_descent/exercise_1.ipynb": "topics/ch03_gradient_descent/exercises/ex01_unified_optimizer/starter.py",
-    "gradient_descent/exercise_2.ipynb": "topics/ch03_gradient_descent/exercises/ex02_shuffling_effect/starter.py",
-    "gradient_descent/exercise_3.ipynb": "topics/ch03_gradient_descent/exercises/ex03_lr_decay/starter.py",
-    "gradient_descent/exercise_4.ipynb": "topics/ch03_gradient_descent/exercises/ex04_scaling_experiment/starter.py",
-    "gradient_descent/exercise_5.ipynb": "topics/ch03_gradient_descent/exercises/ex05_momentum/starter.py",
-    
-    # Chapter 4 - Linear Regression
-    "linear_regression/simple_regression/linear_regression_scratch.ipynb": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    "linear_regression/exercises/": "topics/ch04_linear_regression/exercises/",
-    "linear_regression/exercises/exercise_4_1_solution.ipynb": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    "linear_regression/exercises/exercise_4_2_solution.ipynb": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    "linear_regression/exercises/exercise_4_3_solution.ipynb": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    
-    # Chapter 5 - Multiple/Polynomial Regression
-    "linear_regression/multiple_regression/": "src/ml_from_scratch/ch05_multiple_polynomial_regression/",
-    "linear_regression/polynomial_regression/": "src/ml_from_scratch/ch05_multiple_polynomial_regression/",
-    
-    # Chapter 6 - Regularized Regression
-    "linear_regression/linear_regression_with_regul.ipynb": "src/ml_from_scratch/ch06_regularized_regression/regularized_regression.py",
-    "linear_regression/exercises/": "topics/ch06_regularized_regression/exercises/",
-    
-    # Chapter 7 - Logistic Regression
-    "logistic_regression/logistic_regression_scratch.ipynb": "src/ml_from_scratch/ch07_logistic_regression/logistic_regression.py",
-    "logistic_regression/exercises/": "topics/ch07_logistic_regression/exercises/",
-    
-    # Chapter 8 - Naive Bayes
-    "naive_bayes/naive_bayes_scratch.ipynb": "src/ml_from_scratch/ch08_naive_bayes/naive_bayes.py",
-    "naive_bayes/exercises/": "topics/ch08_naive_bayes/exercises/",
-    
-    # Chapter 9 - SVM
-    "svm/svm_core.py": "src/ml_from_scratch/ch09_svm/svm.py",
-    "svm/svm_soft.py": "src/ml_from_scratch/ch09_svm/svm.py",
-    "svm/exercises/": "topics/ch09_svm/exercises/",
-    
-    # Chapter 10 - Decision Trees
-    "decision_trees/decision_trees_implementation.ipynb": "src/ml_from_scratch/ch10_decision_trees/trees.py",
-    "decision_trees/exercises/": "topics/ch10_decision_trees/exercises/",
-    
-    # Chapter 11 - K-Means
-    "clustering/k_means_implementation.ipynb": "src/ml_from_scratch/ch11_kmeans_clustering/clustering.py",
-    "clustering/k_means_scratch.py": "src/ml_from_scratch/ch11_kmeans_clustering/clustering.py",
-    "clustering/exercises/": "topics/ch11_kmeans_clustering/exercises/",
-    
-    # Chapter 12 - GMM
-    "gaussian_mixture/gmm_implementation.ipynb": "src/ml_from_scratch/ch12_gaussian_mixture/clustering.py",
-    "gaussian_mixture/gmm_scratch.py": "src/ml_from_scratch/ch12_gaussian_mixture/clustering.py",
-    "gaussian_mixture/exercises/": "topics/ch12_gaussian_mixture/exercises/",
-    
-    # Chapter 13 - Neural Networks
-    "neural_networks/NN-from-scratch.ipynb": "src/ml_from_scratch/ch13_neural_networks/neural_networks.py",
-    "neural_networks/exercises/": "topics/ch13_neural_networks/exercises/",
-    
-    # Chapter 14 - PINN
-    "PINN/exercises/": "topics/ch14_pinn/exercises/",
-    
-    # Chapter 15 - Pipelines/Production
-    "pipelines/exercises/": "topics/ch15_pipelines_production/exercises/",
-    "production/exercises/": "topics/ch16_production_software/exercises/",
-    
-    # Function/method references that exist in the codebase
-    "fit_normal_equation()": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    "l1_ratio": "src/ml_from_scratch/ch06_regularized_regression/regularized_regression.py",
-    "regularization='elasticnet'": "src/ml_from_scratch/ch06_regularized_regression/regularized_regression.py",
-    "fit_ridge_closed()": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    "regularization='ridge'": "src/ml_from_scratch/ch04_linear_regression/linear_regression.py",
-    "self._gaussian_pdf(X,...)": "src/ml_from_scratch/ch08_naive_bayes/naive_bayes.py",
-    "likelihood_log = np.sum(np.log(likelihood + 1e-9), axis=1)": "src/ml_from_scratch/ch08_naive_bayes/naive_bayes.py",
-    "log_probs[:, idx] = prior_log + likelihood_log": "src/ml_from_scratch/ch08_naive_bayes/naive_bayes.py",
-    "np.argmax(log_probs, axis=1)": "src/ml_from_scratch/ch08_naive_bayes/naive_bayes.py",
-    "fit_transform": "src/ml_from_scratch/ch05_multiple_polynomial_regression/preprocessing.py",
-    "mean_absolute_error": "src/ml_from_scratch/metrics/metrics.py",
-    "r_squared": "src/ml_from_scratch/metrics/metrics.py",
-    "precision_recall_f1": "src/ml_from_scratch/metrics/metrics.py",
-    "k_fold_cross_validation": "src/ml_from_scratch/ch15_pipelines_production/pipeline.py",
-    "sklearn.datasets.make_moons": "N/A (sklearn function)",
-}
+BOOK_DIR = ROOT / "Book"
+PACKAGE_DIR = ROOT / "src" / "ml_from_scratch"
+CODEPATH = re.compile(r"\\codepath\{([^}]+)\}")
+EXERCISE_HEADING = re.compile(r"\\subsection\*?\{Exercise (\d+)\.(\d+)\b")
+READER_FOLDERS = (".venv",)  # made on the reader's machine, never part of the repository
+FILE_SUFFIXES = (".py", ".ipynb", ".csv", ".md", ".yaml", ".txt", ".toml")
 
 
-def find_codepaths(book_dir: Path):
-    """Find all \codepath{} references in .tex files."""
-    codepaths = []
-    
-    for tex_file in book_dir.glob("**/*.tex"):
-        content = tex_file.read_text(encoding="utf-8")
-        for match in CODEPATH_PATTERN.finditer(content):
-            codepaths.append({
-                "file": tex_file,
-                "line": content[:match.start()].count('\n') + 1,
-                "path": match.group(1),
-            })
-    
-    return codepaths
+@dataclass(frozen=True)
+class Reference:
+    file: Path
+    line: int
+    text: str
+    exercise: tuple[int, int] | None = None  # chapter and number of the last exercise heading
 
 
-def resolve_path(codepath: str, root: Path):
-    """Resolve a codepath to an actual file."""
-    codepath = codepath.strip()
-    
-    # Unescape LaTeX underscores
-    codepath = codepath.replace('\\_', '_')
-    
-    # Check if it's in our mapping
-    if codepath in PATH_MAPPING:
-        mapped = PATH_MAPPING[codepath]
-        if mapped == "N/A (sklearn function)":
-            return Path("N/A")  # Special marker for sklearn refs
-        candidate = root / mapped
-        if candidate.exists():
-            return candidate
-    
-    # Try prefix matching for directory paths
-    for old_prefix, new_prefix in PATH_MAPPING.items():
-        if codepath.startswith(old_prefix) and old_prefix.endswith('/'):
-            relative = codepath[len(old_prefix):]
-            mapped = new_prefix + relative
-            candidate = root / mapped
-            if candidate.exists():
-                return candidate
-    
-    # Try direct paths
-    if codepath.startswith("/"):
-        codepath = codepath[1:]
-    
-    candidates = [
-        root / codepath,
-        root / "src" / codepath,
-        root / "topics" / codepath,
-    ]
-    
-    for c in candidates:
-        if c.exists():
-            return c
-    
-    # Try with .py extension
-    if not codepath.endswith(".py"):
-        for c in candidates:
-            c_py = c.with_suffix(c.suffix + ".py")
-            if c_py.exists():
-                return c_py
-    
-    return None
+def find_references(book_dir: Path) -> list[Reference]:
+    """All codepaths in the manuscript, ignoring LaTeX comments."""
+    references = []
+    for tex_file in sorted(book_dir.rglob("*.tex")):
+        exercise = None
+        for number, line in enumerate(tex_file.read_text(encoding="utf-8").splitlines(), 1):
+            code = re.split(r"(?<!\\)%", line, maxsplit=1)[0]
+            if heading := EXERCISE_HEADING.search(code):
+                exercise = (int(heading[1]), int(heading[2]))
+            for match in CODEPATH.finditer(code):
+                text = match.group(1).replace("\\_", "_").replace("\\\\", "/")
+                references.append(Reference(tex_file, number, text, exercise))
+    return references
 
 
-def main():
-    root = Path(".")
-    book_dir = Path("Book")
-    
-    if not book_dir.exists():
-        print(f"Error: Book directory not found at {book_dir}")
-        return 1
-    
-    print("Scanning for \\codepath{} references...")
-    codepaths = find_codepaths(book_dir)
-    print(f"Found {len(codepaths)} codepath references")
-    
-    errors = []
-    resolved = 0
-    
-    for cp in codepaths:
-        resolved_path = resolve_path(cp["path"], root)
-        if resolved_path and str(resolved_path) != "N/A":
-            resolved += 1
-        elif str(resolved_path) == "N/A":
-            # Known external reference (e.g., sklearn)
-            resolved += 1
-        else:
-            errors.append(f"{cp['file']}:{cp['line']}: Cannot resolve '{cp['path']}'")
-    
-    print(f"Resolved: {resolved}/{len(codepaths)}")
-    
-    if errors:
-        print("\nUNRESOLVED REFERENCES:")
-        for e in errors:
-            print(f"  - {e}")
-        return 1
-    else:
-        print("\nAll codepath references resolved!")
+def path_exists(text: str) -> bool:
+    """True if ``text`` names a file or folder from one of the documented bases."""
+    pattern = text.strip("/")
+    pattern = pattern.replace("chNN", "ch[0-9][0-9]").replace("exMM", "ex[0-9][0-9]")
+    pattern = pattern.replace("_name.py", "_*.py")
+    if any(any(base.glob(pattern)) for base in (ROOT, PACKAGE_DIR)):
+        return True
+    if "/" in pattern:
+        return False
+    # A bare name such as "linear_regression.py" or "notebooks/" inside a chapter folder.
+    return any(PACKAGE_DIR.glob(f"ch[0-9][0-9]_*/{pattern}")) or any(
+        (ROOT / "topics").glob(f"ch[0-9][0-9]_*/exercises/*/{pattern}")
+    )
+
+
+@cache
+def known_code() -> str:
+    """Package, exercise solutions and the book's listings, to check code fragments."""
+    sources = [*PACKAGE_DIR.rglob("*.py"), *(ROOT / "topics").rglob("solution.py")]
+    parts = [path.read_text(encoding="utf-8") for path in sources]
+    for tex_file in BOOK_DIR.rglob("*.tex"):
+        text = tex_file.read_text(encoding="utf-8")
+        parts += re.findall(r"\\begin\{lstlisting\}.*?\\end\{lstlisting\}", text, re.DOTALL)
+    return "\n".join(parts)
+
+
+def code_exists(text: str) -> bool:
+    name = text.removesuffix("()")
+    if re.fullmatch(r"sklearn(\.\w+)+", name):
+        return True  # a public scikit-learn name, not ours to check
+    if re.fullmatch(r"\w+", name):
+        return re.search(rf"\b{re.escape(name)}\b", known_code()) is not None
+    squash = re.compile(r"\s+")
+    return squash.sub("", name).replace('"', "'") in squash.sub("", known_code()).replace('"', "'")
+
+
+def exercise_folder_exists(text: str, exercise: tuple[int, int] | None) -> bool:
+    if exercise is None or int(text[2:4]) != exercise[1]:
+        return False
+    return any((ROOT / "topics").glob(f"ch{exercise[0]:02d}_*/exercises/{text}/"))
+
+
+def resolves(text: str, exercise: tuple[int, int] | None = None) -> bool:
+    if text.split("/")[0] in READER_FOLDERS:
+        return True
+    if re.fullmatch(r"ex\d\d_\w+", text):
+        return exercise_folder_exists(text, exercise)
+    looks_like_code = re.search(r"[\s()=\[\]]", text) is not None
+    if not looks_like_code and ("/" in text or text.endswith(FILE_SUFFIXES)):
+        return path_exists(text)
+    if re.fullmatch(r"[\w-]+", text) and any(
+        PACKAGE_DIR.glob(f"ch[0-9][0-9]_*/notebooks/{text}.ipynb")
+    ):
+        return True
+    return code_exists(text)
+
+
+def main() -> int:
+    if not BOOK_DIR.is_dir():
+        print("Book/ is not part of this checkout, so there is nothing to check.")
         return 0
+    references = find_references(BOOK_DIR)
+    broken = [ref for ref in references if not resolves(ref.text, ref.exercise)]
+    print(f"Resolved {len(references) - len(broken)} of {len(references)} codepath references")
+    for ref in broken:
+        print(f"  - {ref.file.relative_to(ROOT).as_posix()}:{ref.line}: {ref.text}")
+    return 1 if broken else 0
 
 
 if __name__ == "__main__":

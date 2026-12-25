@@ -1,81 +1,94 @@
 #!/usr/bin/env python
-"""
-Regenerate all figures from versioned scripts.
+"""Rebuild the plots in ``figures/generated/`` by running the exercise solutions.
+
+The solutions are the versioned source of these plots. (The figures printed in
+the book are LaTeX/pgfplots files and are not touched.)
 
 Usage:
-    python scripts/regenerate_figures.py
-    python scripts/regenerate_figures.py --chapter 3
+    python scripts/regenerate_figures.py --list
+    python scripts/regenerate_figures.py --chapter 6
+    python scripts/regenerate_figures.py --chapter 6 --exercise 1
+    python scripts/regenerate_figures.py              # everything; takes several minutes
 """
 
+from __future__ import annotations
+
 import argparse
-import importlib.util
+import os
+import subprocess
 import sys
-from pathlib import Path
+
+from _common import ROOT, Exercise, find_exercises
+
+FIGURES_DIR = ROOT / "figures" / "generated"
 
 
-def find_figure_scripts(figures_dir: Path, chapter: int = None):
-    """Find all figure generation scripts."""
-    scripts = []
-    
-    pattern = "ch*_fig*.py" if chapter is None else f"ch{chapter:02d}_fig*.py"
-    
-    for script in figures_dir.glob(pattern):
-        scripts.append(script)
-    
-    return sorted(scripts)
+def makes_figures(exercise: Exercise) -> bool:
+    solution = exercise.files["solution"]
+    return solution.is_file() and "savefig(" in solution.read_text(encoding="utf-8")
 
 
-def run_figure_script(script_path: Path):
-    """Execute a figure generation script."""
-    print(f"Running {script_path.name}...")
-    
-    spec = importlib.util.spec_from_file_location("figure", script_path)
-    module = importlib.util.module_from_spec(spec)
-    
+def snapshot() -> dict[str, int]:
+    """Relative path and modification time of every generated image."""
+    return {
+        path.relative_to(ROOT).as_posix(): path.stat().st_mtime_ns
+        for path in FIGURES_DIR.rglob("*.png")
+    }
+
+
+def regenerate(exercise: Exercise, timeout: float) -> bool:
+    """Run one solution and report the images it wrote. Returns True on success."""
+    before = snapshot()
+    env = dict(os.environ, MPLBACKEND="Agg", PYTHONIOENCODING="utf-8")
+    label = f"{exercise.chapter}.{exercise.number} {exercise.name}"
     try:
-        spec.loader.exec_module(module)
-        print("  ✓ Generated figures")
-        return True
-    except Exception as e:
-        print(f"  ✗ Error: {e}")
-        import traceback
-        traceback.print_exc()
+        result = subprocess.run(
+            [sys.executable, str(exercise.files["solution"])],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"FAIL {label}: no result after {timeout:.0f} s")
         return False
+    if result.returncode != 0:
+        last_line = (result.stderr.strip().splitlines() or ["no error message"])[-1]
+        print(f"FAIL {label}: {last_line}")
+        return False
+    written = sorted(path for path, mtime in snapshot().items() if before.get(path) != mtime)
+    if not written:
+        print(f"FAIL {label}: the solution ran but wrote no image to figures/generated/")
+        return False
+    print(f"OK   {label}: {', '.join(written)}", flush=True)
+    return True
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Regenerate figures")
-    parser.add_argument("--chapter", "-c", type=int, help="Regenerate only specific chapter")
-    parser.add_argument("--figures-dir", default="Book/figures", help="Figures directory")
-    args = parser.parse_args()
-    
-    figures_dir = Path(args.figures_dir)
-    if not figures_dir.exists():
-        print(f"Error: Figures directory not found at {figures_dir}")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Rebuild figures/generated/")
+    parser.add_argument("--chapter", "-c", type=int, help="only this chapter")
+    parser.add_argument("--exercise", "-e", type=int, help="only this exercise number")
+    parser.add_argument("--list", action="store_true", help="list the solutions, run nothing")
+    parser.add_argument("--timeout", type=float, default=300, help="seconds per solution")
+    args = parser.parse_args(argv)
+
+    exercises = [e for e in find_exercises(chapter=args.chapter, number=args.exercise)]
+    exercises = [e for e in exercises if makes_figures(e)]
+    if not exercises:
+        print("No solution with a figure matches this selection.")
         return 1
-    
-    scripts = find_figure_scripts(figures_dir, args.chapter)
-    
-    if not scripts:
-        print("No figure scripts found")
+    if args.list:
+        for e in exercises:
+            print(f"{e.chapter}.{e.number} {e.name}")
         return 0
-    
-    print(f"Found {len(scripts)} figure scripts")
-    print("=" * 60)
-    
-    success = 0
-    failed = 0
-    
-    for script in scripts:
-        if run_figure_script(script):
-            success += 1
-        else:
-            failed += 1
-    
-    print("=" * 60)
-    print(f"Results: {success} succeeded, {failed} failed")
-    
-    return 0 if failed == 0 else 1
+
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    failed = sum(not regenerate(e, args.timeout) for e in exercises)
+    print(f"\n{len(exercises) - failed} succeeded, {failed} failed")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

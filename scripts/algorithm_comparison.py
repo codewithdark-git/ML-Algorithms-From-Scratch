@@ -1,283 +1,221 @@
 #!/usr/bin/env python
-"""
-Algorithm comparison script for intermediate learners.
+"""Compare the package's models on one dataset.
 
 Usage:
-    python scripts/algorithm_comparison.py --dataset breast_cancer
-    python scripts/algorithm_comparison.py --dataset breast_cancer
-    python scripts/algorithm_comparison.py --dataset synthetic --n-samples 1000 --n-features 20
+    python scripts/algorithm_comparison.py --dataset iris
+    python scripts/algorithm_comparison.py --dataset breast_cancer --cv 5
+    python scripts/algorithm_comparison.py --dataset synthetic --task regression
+    python scripts/algorithm_comparison.py --dataset iris --task clustering
+
+Classification and regression scores come from one 80/20 split, or from K-fold
+cross-validation with ``--cv K``. The scaler is fitted on the training rows only.
 """
+
+from __future__ import annotations
 
 import argparse
 import sys
 import time
-from typing import Dict, List, Tuple
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 
-# Add src to path
-sys.path.insert(0, "src")
-
 from ml_from_scratch import (
-    LinearRegression, RidgeRegression, LassoRegression, ElasticNetRegression,
-    LogisticRegression, GaussianNB, MultinomialNB, BernoulliNB,
-    LinearSVM, KernelSVM, DecisionTreeClassifier, DecisionTreeRegressor,
-    KMeans, GaussianMixture, MLPClassifier, MLPRegressor,
-    StandardScaler, train_test_split, cross_val_score,
-    accuracy_score, precision_score, recall_score, f1_score,
-    silhouette_score, adjusted_rand_score,
-    make_classification, make_regression, make_blobs,
+    DecisionTreeClassifier,
+    DecisionTreeRegressor,
+    ElasticNetRegression,
+    GaussianMixture,
+    GaussianNB,
+    KernelSVM,
+    KFold,
+    KMeans,
+    LassoRegression,
+    LinearRegression,
+    LinearSVM,
+    LogisticRegression,
+    MLPClassifier,
+    MLPRegressor,
+    RidgeRegression,
+    StandardScaler,
+    StratifiedKFold,
+    accuracy_score,
+    adjusted_rand_score,
+    f1_score,
+    make_blobs,
+    make_classification,
+    make_regression,
+    mean_absolute_error,
+    mean_squared_error,
+    precision_score,
+    r2_score,
+    recall_score,
+    silhouette_score,
 )
 
+SEED = 42
+DATASETS = {
+    "classification": ("iris", "breast_cancer", "synthetic"),
+    "regression": ("diabetes", "synthetic"),
+    "clustering": ("iris", "breast_cancer", "synthetic"),
+}
 
-# Dataset loaders
-def load_iris() -> Tuple[np.ndarray, np.ndarray]:
-    """Load iris dataset (simplified - using synthetic for demo)."""
-    from ml_from_scratch.datasets import make_classification
-    X, y = make_classification(n_samples=150, n_features=4, n_classes=3, n_informative=3, random_state=42)
+# Factories, so that every fold trains a new model.
+CLASSIFIERS: dict[str, Callable[[], Any]] = {
+    "LogisticRegression": lambda: LogisticRegression(learning_rate=0.1, n_iters=1000),
+    "GaussianNB": GaussianNB,
+    "LinearSVM": lambda: LinearSVM(C=1.0, random_state=SEED),
+    "KernelSVM (RBF)": lambda: KernelSVM(kernel="rbf", C=1.0, random_state=SEED),
+    "DecisionTree": lambda: DecisionTreeClassifier(max_depth=5, random_state=SEED),
+    "MLPClassifier": lambda: MLPClassifier(
+        hidden_layer_sizes=(16,), learning_rate_init=0.01, max_iter=100, random_state=SEED
+    ),
+}
+BINARY_ONLY = {"LogisticRegression", "LinearSVM", "KernelSVM (RBF)"}
+
+REGRESSORS: dict[str, Callable[[], Any]] = {
+    "LinearRegression": lambda: LinearRegression(learning_rate=0.1),
+    "RidgeRegression": lambda: RidgeRegression(alpha=1.0, learning_rate=0.1),
+    "LassoRegression": lambda: LassoRegression(alpha=0.1),
+    "ElasticNet": lambda: ElasticNetRegression(alpha=0.1, l1_ratio=0.5),
+    "DecisionTree": lambda: DecisionTreeRegressor(max_depth=5, random_state=SEED),
+    "MLPRegressor": lambda: MLPRegressor(
+        hidden_layer_sizes=(16,), learning_rate_init=0.01, max_iter=200, random_state=SEED
+    ),
+}
+
+
+def load_data(
+    dataset: str, task: str, n_samples: int, n_features: int
+) -> tuple[np.ndarray, np.ndarray]:
+    if dataset == "synthetic":
+        if task == "regression":
+            return make_regression(
+                n_samples, n_features, n_informative=max(1, n_features // 2), random_state=SEED
+            )
+        if task == "clustering":
+            return make_blobs(n_samples, n_features, centers=3, random_state=SEED)
+        return make_classification(
+            n_samples, n_features, n_informative=max(1, n_features // 2), random_state=SEED
+        )
+    from sklearn import datasets  # the bundled copies; nothing is downloaded
+
+    loader = getattr(datasets, f"load_{dataset}")
+    X, y = loader(return_X_y=True)
     return X, y
 
 
-def load_breast_cancer() -> Tuple[np.ndarray, np.ndarray]:
-    """Load breast cancer dataset (simplified)."""
-    from ml_from_scratch.datasets import make_classification
-    X, y = make_classification(n_samples=569, n_features=30, n_classes=2, n_informative=15, random_state=42)
-    return X, y
+def make_splits(
+    X: np.ndarray, y: np.ndarray, task: str, cv: int | None
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """(train, test) row indices: the first of five folds, or all ``cv`` folds."""
+    splitter = StratifiedKFold if task == "classification" else KFold
+    folds = splitter(n_splits=cv or 5, shuffle=True, random_state=SEED).split(X, y)
+    return list(folds) if cv else [next(iter(folds))]
 
 
-def load_synthetic(n_samples: int, n_features: int, task: str = "classification") -> Tuple[np.ndarray, np.ndarray]:
-    """Generate synthetic dataset."""
-    if task == "classification":
-        from ml_from_scratch.datasets import make_classification
-        return make_classification(n_samples=n_samples, n_features=n_features, n_classes=2, random_state=42)
-    else:
-        from ml_from_scratch.datasets import make_regression
-        return make_regression(n_samples=n_samples, n_features=n_features, noise=0.1, random_state=42)
+def score_supervised(
+    make_model: Callable[[], Any],
+    X: np.ndarray,
+    y: np.ndarray,
+    splits: list[tuple[np.ndarray, np.ndarray]],
+    task: str,
+) -> dict[str, float]:
+    """Mean test scores over the splits."""
+    rows = []
+    for train, test in splits:
+        scaler = StandardScaler().fit(X[train])
+        X_train, X_test = scaler.transform(X[train]), scaler.transform(X[test])
+        y_train, y_test = y[train], y[test]
+        shift, scale = 0.0, 1.0
+        if task == "regression":  # train on a standardized target, score in its own units
+            shift, scale = float(y_train.mean()), float(y_train.std()) or 1.0
+            y_train = (y_train - shift) / scale
+
+        start = time.perf_counter()
+        model = make_model().fit(X_train, y_train)
+        seconds = time.perf_counter() - start
+        y_pred = model.predict(X_test)
+        if task == "regression":
+            y_pred = y_pred * scale + shift
+            row = {
+                "RMSE": float(np.sqrt(mean_squared_error(y_test, y_pred))),
+                "MAE": float(mean_absolute_error(y_test, y_pred)),
+                "R2": float(r2_score(y_test, y_pred)),
+            }
+        else:
+            row = {
+                "Accuracy": float(accuracy_score(y_test, y_pred)),
+                "Precision": float(precision_score(y_test, y_pred, average="macro")),
+                "Recall": float(recall_score(y_test, y_pred, average="macro")),
+                "F1": float(f1_score(y_test, y_pred, average="macro")),
+            }
+        rows.append({**row, "Fit (s)": seconds})
+    return {key: float(np.mean([row[key] for row in rows])) for key in rows[0]}
 
 
-# Model configurations for comparison
-CLASSIFICATION_MODELS = {
-    "LogisticRegression": LogisticRegression(n_iters=1000, learning_rate=0.1),
-    "GaussianNB": GaussianNB(),
-    "LinearSVM": LinearSVM(C=1.0, max_iter=1000),
-    "KernelSVM (RBF)": KernelSVM(kernel="rbf", C=1.0, gamma=0.1, max_iter=1000),
-    "DecisionTree": DecisionTreeClassifier(max_depth=5),
-    "MLPClassifier": MLPClassifier(hidden_layer_sizes=(32, 16), max_iter=500, learning_rate_init=0.01),
-}
-
-REGRESSION_MODELS = {
-    "LinearRegression": LinearRegression(),
-    "RidgeRegression": RidgeRegression(alpha=1.0),
-    "LassoRegression": LassoRegression(alpha=0.1),
-    "ElasticNet": ElasticNetRegression(alpha=0.1, l1_ratio=0.5),
-    "DecisionTreeRegressor": DecisionTreeRegressor(max_depth=5),
-    "MLPRegressor": MLPRegressor(hidden_layer_sizes=(32, 16), max_iter=500, learning_rate_init=0.01),
-}
-
-CLUSTERING_MODELS = {
-    "KMeans": KMeans(n_clusters=3, random_state=42),
-    "GaussianMixture": GaussianMixture(n_components=3, random_state=42),
-}
-
-
-def evaluate_classification(model, X: np.ndarray, y: np.ndarray, cv: int = 5) -> Dict[str, float]:
-    """Evaluate classification model with cross-validation."""
-    # Simple hold-out for speed (cross_val_score would be better but slower)
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    
-    # Scale for models that need it
-    if hasattr(model, 'fit') and 'SVM' in type(model).__name__ or 'MLP' in type(model).__name__:
-        scaler = StandardScaler()
-        X_train = scaler.fit_transform(X_train)
-        X_test = scaler.transform(X_test)
-    
-    start = time.time()
-    model.fit(X_train, y_train)
-    train_time = time.time() - start
-    
-    y_pred = model.predict(X_test)
-    
+def score_clustering(model: Any, X: np.ndarray, y: np.ndarray) -> dict[str, float]:
+    start = time.perf_counter()
+    labels = model.fit(X).predict(X)
+    seconds = time.perf_counter() - start
     return {
-        "accuracy": accuracy_score(y_test, y_pred),
-        "precision": precision_score(y_test, y_pred, average='macro', zero_division=0),
-        "recall": recall_score(y_test, y_pred, average='macro', zero_division=0),
-        "f1": f1_score(y_test, y_pred, average='macro', zero_division=0),
-        "train_time": train_time,
+        "Silhouette": float(silhouette_score(X, labels)),
+        "Adj. Rand": float(adjusted_rand_score(y, labels)),
+        "Fit (s)": seconds,
     }
 
 
-def evaluate_regression(model, X: np.ndarray, y: np.ndarray) -> Dict[str, float]:
-    """Evaluate regression model."""
-    from ml_from_scratch.metrics import mean_squared_error, r2_score, mean_absolute_error
-    
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    
-    # Scale for neural networks
-    if 'MLP' in type(model).__name__:
-        scaler = StandardScaler()
-        X_train = scaler.fit_transform(X_train)
-        X_test = scaler.transform(X_test)
-        y_scaler = StandardScaler()
-        y_train = y_scaler.fit_transform(y_train.reshape(-1, 1)).ravel()
-        y_test_scaled = y_scaler.transform(y_test.reshape(-1, 1)).ravel()
+def compare(
+    task: str, X: np.ndarray, y: np.ndarray, cv: int | None = None
+) -> dict[str, dict[str, float]]:
+    """Scores for every model that can handle this data."""
+    if task == "clustering":
+        X = StandardScaler().fit_transform(X)
+        k = len(np.unique(y))
+        return {
+            "KMeans": score_clustering(KMeans(k, random_state=SEED), X, y),
+            "GaussianMixture": score_clustering(GaussianMixture(k, random_state=SEED), X, y),
+        }
+    models = CLASSIFIERS if task == "classification" else REGRESSORS
+    if task == "classification" and len(np.unique(y)) > 2:
+        print(f"Skipped (two classes only): {', '.join(sorted(BINARY_ONLY))}")
+        models = {name: make for name, make in models.items() if name not in BINARY_ONLY}
+    splits = make_splits(X, y, task, cv)
+    return {name: score_supervised(make, X, y, splits, task) for name, make in models.items()}
+
+
+def print_table(results: dict[str, dict[str, float]]) -> None:
+    columns = list(next(iter(results.values())))
+    print(f"\n{'Model':<20}" + "".join(f"{column:>12}" for column in columns))
+    print("-" * (20 + 12 * len(columns)))
+    for name, row in results.items():
+        print(f"{name:<20}" + "".join(f"{row[column]:>12.4f}" for column in columns))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Compare the package's models")
+    choices = sorted({name for names in DATASETS.values() for name in names})
+    parser.add_argument("--task", choices=list(DATASETS), default="classification")
+    parser.add_argument("--dataset", choices=choices, help="default: the first for the task")
+    parser.add_argument("--cv", type=int, metavar="K", help="K-fold cross-validation")
+    parser.add_argument("--n-samples", type=int, default=500, help="synthetic data only")
+    parser.add_argument("--n-features", type=int, default=10, help="synthetic data only")
+    args = parser.parse_args(argv)
+    dataset = args.dataset or DATASETS[args.task][0]
+    if dataset not in DATASETS[args.task]:
+        parser.error(f"{args.task} supports: {', '.join(DATASETS[args.task])}")
+    if args.cv is not None and args.cv < 2:
+        parser.error("--cv must be at least 2")
+
+    X, y = load_data(dataset, args.task, args.n_samples, args.n_features)
+    print(f"{args.task.capitalize()} on {dataset}: {X.shape[0]} rows, {X.shape[1]} features")
+    if args.task == "clustering":
+        print("Fitted on all rows; the labels are used only for the adjusted Rand index.")
     else:
-        y_test_scaled = y_test
-    
-    start = time.time()
-    model.fit(X_train, y_train)
-    train_time = time.time() - start
-    
-    y_pred = model.predict(X_test)
-    
-    # Inverse transform if needed
-    if 'MLP' in type(model).__name__:
-        y_pred = y_scaler.inverse_transform(y_pred.reshape(-1, 1)).ravel()
-        y_test_scaled = y_scaler.inverse_transform(y_test_scaled.reshape(-1, 1)).ravel()
-    
-    return {
-        "mse": mean_squared_error(y_test_scaled, y_pred),
-        "rmse": np.sqrt(mean_squared_error(y_test_scaled, y_pred)),
-        "mae": mean_absolute_error(y_test_scaled, y_pred),
-        "r2": r2_score(y_test_scaled, y_pred),
-        "train_time": train_time,
-    }
-
-
-def evaluate_clustering(model, X: np.ndarray, y_true: np.ndarray) -> Dict[str, float]:
-    """Evaluate clustering model."""
-    start = time.time()
-    model.fit(X)
-    train_time = time.time() - start
-    
-    labels = model.predict(X) if hasattr(model, 'predict') else model.labels_
-    
-    return {
-        "silhouette": silhouette_score(X, labels),
-        "adjusted_rand": adjusted_rand_score(y_true, labels),
-        "train_time": train_time,
-    }
-
-
-def print_results_table(results: List[Dict], task: str):
-    """Print formatted results table."""
-    if task == "classification":
-        headers = ["Model", "Accuracy", "Precision", "Recall", "F1", "Time (s)"]
-        rows = []
-        for r in results:
-            rows.append([
-                r["name"],
-                f"{r['accuracy']:.4f}",
-                f"{r['precision']:.4f}",
-                f"{r['recall']:.4f}",
-                f"{r['f1']:.4f}",
-                f"{r['train_time']:.3f}",
-            ])
-    elif task == "regression":
-        headers = ["Model", "MSE", "RMSE", "MAE", "R²", "Time (s)"]
-        rows = []
-        for r in results:
-            rows.append([
-                r["name"],
-                f"{r['mse']:.4f}",
-                f"{r['rmse']:.4f}",
-                f"{r['mae']:.4f}",
-                f"{r['r2']:.4f}",
-                f"{r['train_time']:.3f}",
-            ])
-    else:  # clustering
-        headers = ["Model", "Silhouette", "Adj. Rand", "Time (s)"]
-        rows = []
-        for r in results:
-            rows.append([
-                r["name"],
-                f"{r['silhouette']:.4f}",
-                f"{r['adjusted_rand']:.4f}",
-                f"{r['train_time']:.3f}",
-            ])
-    
-    # Print table
-    col_widths = [max(len(str(row[i])) for row in [headers] + rows) for i in range(len(headers))]
-    
-    header_line = " | ".join(h.ljust(col_widths[i]) for i, h in enumerate(headers))
-    separator = "-+-".join("-" * w for w in col_widths)
-    
-    print(f"\n{header_line}")
-    print(separator)
-    for row in rows:
-        print(" | ".join(row[i].ljust(col_widths[i]) for i in range(len(row))))
-    
-    # Find best
-    if task == "classification":
-        best = max(results, key=lambda x: x["f1"])
-        print(f"\nBest F1: {best['name']} ({best['f1']:.4f})")
-    elif task == "regression":
-        best = max(results, key=lambda x: x["r2"])
-        print(f"\nBest R²: {best['name']} ({best['r2']:.4f})")
-    else:
-        best = max(results, key=lambda x: x["silhouette"])
-        print(f"\nBest Silhouette: {best['name']} ({best['silhouette']:.4f})")
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Compare ML algorithms")
-    parser.add_argument("--dataset", choices=["iris", "breast_cancer", "synthetic"], default="iris")
-    parser.add_argument("--task", choices=["classification", "regression", "clustering"], default="classification")
-    parser.add_argument("--n-samples", type=int, default=1000)
-    parser.add_argument("--n-features", type=int, default=20)
-    parser.add_argument("--cv", type=int, default=5, help="Cross-validation folds (not used in quick mode)")
-    parser.add_argument("--quick", action="store_true", help="Single train/test split (faster)")
-    args = parser.parse_args()
-    
-    print(f"ALGORITHM COMPARISON")
-    print(f"=" * 60)
-    print(f"Dataset: {args.dataset}")
-    print(f"Task: {args.task}")
-    print(f"Mode: {'Quick (hold-out)' if args.quick else f'CV={args.cv}'}")
-    
-    # Load data
-    if args.dataset == "iris":
-        X, y = load_iris()
-    elif args.dataset == "breast_cancer":
-        X, y = load_breast_cancer()
-    else:
-        X, y = load_synthetic(args.n_samples, args.n_features, args.task)
-    
-    print(f"Shape: X={X.shape}, y={y.shape}")
-    
-    # Select models
-    if args.task == "classification":
-        models = CLASSIFICATION_MODELS
-        eval_fn = evaluate_classification
-    elif args.task == "regression":
-        models = REGRESSION_MODELS
-        eval_fn = evaluate_regression
-    else:
-        models = CLUSTERING_MODELS
-        eval_fn = evaluate_clustering
-    
-    # Run evaluation
-    results = []
-    print(f"\nEvaluating {len(models)} models...")
-    
-    for name, model in models.items():
-        print(f"  {name}...", end=" ", flush=True)
-        try:
-            metrics = eval_fn(model, X, y)
-            metrics["name"] = name
-            results.append(metrics)
-            print("OK")
-        except Exception as e:
-            print(f"X ({e})")
-    
-    # Print results
-    print_results_table(results, args.task)
-    
-    print(f"\nNEXT STEPS:")
-    print(f"  • Try hyperparameter tuning for top models")
-    print(f"  • Use cross_val_score for more robust estimates")
-    print(f"  • Explore: python scripts/run_exercise.py --chapter 9 --exercise 2 --variant solution")
-    print(f"  • Full comparison: topics/ch16_pipelines_production/exercises/ex07_production_pipeline/")
+        print(f"Scores: {f'mean of {args.cv} folds' if args.cv else 'one 80/20 split'}")
+    print_table(compare(args.task, X, y, args.cv))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
