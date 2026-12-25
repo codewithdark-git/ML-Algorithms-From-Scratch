@@ -1,4 +1,14 @@
-"""Random number generation utilities for reproducibility."""
+"""Random number generation utilities for reproducibility.
+
+Every stochastic routine in the package takes a ``random_state`` argument and
+turns it into a :class:`numpy.random.Generator` with :func:`check_random_state`
+(an int seed goes through ``np.random.default_rng``). The global generator from
+:func:`set_seed` / :func:`get_rng` is only a fallback for helpers called with
+``random_state=None``.
+
+This module used to be called ``random.py``. It was renamed so that it cannot
+shadow the standard-library :mod:`random` module.
+"""
 
 import numpy as np
 from typing import Optional, Union
@@ -43,6 +53,27 @@ def get_rng() -> np.random.Generator:
     return _global_rng
 
 
+def check_random_state(
+    random_state: Optional[Union[int, np.random.Generator]] = None,
+) -> np.random.Generator:
+    """
+    Turn ``random_state`` into a :class:`numpy.random.Generator`.
+
+    Parameters
+    ----------
+    random_state : int, Generator or None
+        ``None`` gives a fresh, unseeded generator, an int seeds
+        ``np.random.default_rng``, and a Generator is returned unchanged.
+
+    Returns
+    -------
+    rng : Generator
+    """
+    if isinstance(random_state, np.random.Generator):
+        return random_state
+    return np.random.default_rng(random_state)
+
+
 def shuffle_arrays(
     *arrays: np.ndarray,
     random_state: Optional[Union[int, np.random.Generator]] = None,
@@ -64,13 +95,9 @@ def shuffle_arrays(
     """
     if not arrays:
         return []
+    arrays = tuple(np.asarray(arr) for arr in arrays)
     
-    if isinstance(random_state, int):
-        rng = np.random.default_rng(random_state)
-    elif random_state is None:
-        rng = get_rng()
-    else:
-        rng = random_state
+    rng = get_rng() if random_state is None else check_random_state(random_state)
     
     n_samples = arrays[0].shape[0]
     for arr in arrays[1:]:
@@ -103,12 +130,7 @@ def train_test_split_indices(
     train_idx, test_idx : tuple of ndarray
         Training and test indices.
     """
-    if isinstance(random_state, int):
-        rng = np.random.default_rng(random_state)
-    elif random_state is None:
-        rng = get_rng()
-    else:
-        rng = random_state
+    rng = get_rng() if random_state is None else check_random_state(random_state)
     
     n_test = int(n_samples * test_size)
     indices = rng.permutation(n_samples)

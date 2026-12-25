@@ -1,103 +1,40 @@
-# Understanding Gradient Descent Algorithms
+# Gradient Descent (Chapter 3)
 
-## Introduction
-Gradient Descent is a powerful optimization algorithm widely used in machine learning to minimize cost functions. It works by iteratively adjusting parameters in the direction of steepest descent of the loss surface.
+| File | What it holds |
+|---|---|
+| [`optimization.py`](optimization.py) | The descent functions below, `learning_rate_schedule` and `MomentumOptimizer` |
+| [`validation.py`](validation.py) | Input checks that the whole package uses |
+| [`randomness.py`](randomness.py) | `set_seed` and `get_rng` |
+| [`notebooks/`](notebooks/) | One notebook each for batch, stochastic and mini-batch descent |
 
-## Types of Gradient Descent
+The three variants differ only in how many rows they use for each update:
 
-### 1. Batch Gradient Descent (BGD)
-- Computes gradient using entire dataset
-- Characteristics:
-    - Most stable convergence
-    - Computationally expensive
-    - High memory requirements
-- Formula: θ = θ - α * ∇J(θ)
-- Best for: Small to medium datasets
+| Function | Rows per update | Updates per pass over `n` rows |
+|---|---|---|
+| `batch_gradient_descent` | all `n` | 1 |
+| `minibatch_gradient_descent` | `batch_size` | about `n / batch_size` |
+| `stochastic_gradient_descent` | 1 | `n` |
 
-### 2. Stochastic Gradient Descent (SGD)
-- Updates parameters using single training example
-- Characteristics:
-    - Fast computation
-    - High variance in parameter updates
-    - Less likely to get stuck in local minima
-- Formula: θ = θ - α * ∇J(θ; x(i); y(i))
-- Best for: Large datasets, online learning
+`gradient_descent` covers all three through its `batch_size` argument. All of them minimize
+the half mean squared error `J(w) = ||Xw - y||^2 / (2n)`, and return the weights (intercept
+first) and the cost history:
 
-### 3. Mini-batch Gradient Descent
-- Uses small batches (typically 32-256 samples)
-- Characteristics:
-    - Balanced computation speed
-    - Moderate parameter update variance
-    - Good parallelization capability
-- Formula: θ = θ - α * ∇J(θ; x(i:i+n); y(i:i+n))
-- Best for: Most practical applications
-
-## Mathematical Foundation
-
-### Core Equations
 ```python
-# Basic update rule
-θ(t+1) = θ(t) - α * ∇J(θ(t))
+import numpy as np
+from ml_from_scratch import gradient_descent
 
-# Learning rate scheduling
-α(t) = α₀ / (1 + kt)
+X = np.array([[1.0], [2.0], [3.0]])
+y = np.array([3.0, 5.0, 7.0])  # y = 2x + 1
 
-Where:
-- θ: Model parameters
-- α: Learning rate
-- ∇J: Gradient of cost function
-- t: Current iteration
-- k: Decay rate
+weights, costs = gradient_descent(X, y, learning_rate=0.1, n_iters=2000)
+print(weights.round(3))  # [1. 2.]
 ```
 
-## Advanced Variations
+`MomentumOptimizer` keeps a running sum of past gradients: each step computes
+`velocity = momentum * velocity + gradient`, then `weights -= learning_rate * velocity`.
 
-### 1. Momentum
-- Adds velocity term to updates
-- v(t) = βv(t-1) + (1-β)∇J(θ)
-- θ = θ - αv(t)
+Scale the features before you train. A column with large values forces a small learning
+rate, and all other weights then move slowly.
 
-### 2. Adam
-- Combines momentum and RMSprop
-- Adaptive learning rates
-- State-of-the-art performance
-
-### 3. RMSprop
-- Adaptive learning rates
-- Handles non-stationary objectives
-- Good for RNNs
-
-## Optimization Tips
-
-### Learning Rate Selection
-- Start with α = 0.1 or 0.01
-- Monitor loss curve
-- Use learning rate schedules
-- Consider adaptive methods
-
-### Batch Size Guidelines
-- Small (32-64): Better generalization
-- Large (128-256): Faster training
-- Very Large (512+): Distributed training
-
-## Performance Comparison
-
-| Aspect | BGD | SGD | Mini-batch |
-|:-------|:----|:----|:-----------|
-| Computation | O(n) | O(1) | O(b) |
-| Memory | High | Minimal | Moderate |
-| Convergence | Deterministic | Stochastic | Semi-stochastic |
-| Parallelization | Limited | Poor | Excellent |
-
-## Common Challenges
-1. Vanishing/Exploding gradients
-2. Saddle points
-3. Poor conditioning
-4. Local minima
-
-## Best Practices
-- Normalize input data
-- Monitor gradient norms
-- Use gradient clipping
-- Implement early stopping
-- Cross-validate hyperparameters
+The five exercises are in
+[`topics/ch03_gradient_descent/exercises/`](../../../topics/ch03_gradient_descent/exercises/).

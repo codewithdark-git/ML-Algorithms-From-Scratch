@@ -44,6 +44,61 @@ def check_array(
     return arr
 
 
+def check_features(X: np.ndarray, n_features: Optional[int] = None) -> np.ndarray:
+    """
+    Validate a feature matrix that a model is about to learn from or predict on.
+
+    A NaN would otherwise pass through many models without an error: every
+    comparison with NaN is False, so a classifier just returns one class.
+
+    Parameters
+    ----------
+    X : array-like, shape (n_samples, n_features)
+        Features.
+    n_features : int, optional
+        Number of columns seen in ``fit``; checked if given.
+
+    Returns
+    -------
+    X : ndarray of float, shape (n_samples, n_features)
+
+    Raises
+    ------
+    ValueError
+        If ``X`` is empty, holds NaN or infinite values, or has the wrong
+        number of columns.
+    """
+    X = check_array(X, ensure_2d=True)
+    if X.shape[0] == 0:
+        raise ValueError("X is empty")
+    if n_features is not None and X.shape[1] != n_features:
+        raise ValueError(f"X has {X.shape[1]} features, but the model expects {n_features}")
+    if not np.isfinite(X).all():
+        raise ValueError(
+            "X contains NaN or infinite values; impute missing values first (see SimpleImputer)"
+        )
+    return X
+
+
+def check_targets(y: np.ndarray) -> np.ndarray:
+    """Numeric targets as a float array of the same shape; NaN and infinity raise ValueError."""
+    y = np.asarray(y, dtype=float)
+    if not np.isfinite(y).all():
+        raise ValueError("y contains NaN or infinite values")
+    return y
+
+
+def check_labels(y: np.ndarray) -> np.ndarray:
+    """Class labels of any type as a 1-D array; a NaN label raises ValueError.
+
+    NaN equals nothing, not even itself, so it would become a class with no members.
+    """
+    y = np.asarray(y).ravel()
+    if y.dtype.kind == "f" and np.isnan(y).any():
+        raise ValueError("y contains NaN labels")
+    return y
+
+
 def validate_data(
     X: np.ndarray,
     y: Optional[np.ndarray] = None,
@@ -89,7 +144,8 @@ def check_is_fitted(estimator, attributes: list[str]) -> None:
     Parameters
     ----------
     estimator : object
-        Estimator to check.
+        Estimator to check. An attribute counts as fitted when it exists and
+        is not ``None``.
     attributes : list of str
         Attributes that should exist after fitting.
         
@@ -98,7 +154,9 @@ def check_is_fitted(estimator, attributes: list[str]) -> None:
     ValueError
         If estimator is not fitted.
     """
-    if not all(hasattr(estimator, attr) for attr in attributes):
+    # Estimators in this package initialise fitted attributes to ``None`` in
+    # ``__init__``, so an attribute that exists but is ``None`` means "not fitted".
+    if not all(getattr(estimator, attr, None) is not None for attr in attributes):
         raise ValueError(
             f"This {type(estimator).__name__} instance is not fitted yet. "
             f"Call 'fit' with appropriate arguments before using this estimator."

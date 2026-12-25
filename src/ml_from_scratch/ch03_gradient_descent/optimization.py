@@ -1,7 +1,27 @@
-"""Optimization algorithms: Gradient Descent variants and learning rate schedules."""
+"""Gradient-descent variants for linear regression and learning-rate schedules (Chapter 3).
+
+All variants minimize half the mean squared error,
+``J(w) = (1 / (2 n)) * ||X w - y||^2``, starting from ``w = 0``.
+"""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
 
 import numpy as np
-from typing import Optional, Literal
+
+from .._estimator import BaseEstimator
+from .validation import check_features, check_targets
+
+
+def _prepare(X: np.ndarray, y: np.ndarray, fit_intercept: bool) -> tuple[np.ndarray, np.ndarray]:
+    """Check the data and add the column of ones for the intercept."""
+    X, y = check_features(X), check_targets(y).ravel()
+    if len(X) != len(y):
+        raise ValueError(f"X and y must have the same number of samples: {len(X)} vs {len(y)}")
+    if fit_intercept:
+        X = np.column_stack((np.ones(X.shape[0]), X))
+    return X, y
 
 
 def batch_gradient_descent(
@@ -37,12 +57,7 @@ def batch_gradient_descent(
     cost_history : list of float
         Cost at each iteration.
     """
-    X = np.asarray(X, dtype=float)
-    y = np.asarray(y, dtype=float).ravel()
-    
-    if fit_intercept:
-        X = np.column_stack((np.ones(X.shape[0]), X))
-    
+    X, y = _prepare(X, y, fit_intercept)
     n_samples, n_features = X.shape
     weights = np.zeros(n_features)
     cost_history = []
@@ -104,12 +119,7 @@ def stochastic_gradient_descent(
     """
     rng = np.random.default_rng(random_state)
     
-    X = np.asarray(X, dtype=float)
-    y = np.asarray(y, dtype=float).ravel()
-    
-    if fit_intercept:
-        X = np.column_stack((np.ones(X.shape[0]), X))
-    
+    X, y = _prepare(X, y, fit_intercept)
     n_samples, n_features = X.shape
     weights = np.zeros(n_features)
     cost_history = []
@@ -185,14 +195,11 @@ def minibatch_gradient_descent(
     cost_history : list of float
         Average cost per epoch.
     """
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
     rng = np.random.default_rng(random_state)
     
-    X = np.asarray(X, dtype=float)
-    y = np.asarray(y, dtype=float).ravel()
-    
-    if fit_intercept:
-        X = np.column_stack((np.ones(X.shape[0]), X))
-    
+    X, y = _prepare(X, y, fit_intercept)
     n_samples, n_features = X.shape
     weights = np.zeros(n_features)
     cost_history = []
@@ -273,8 +280,7 @@ def gradient_descent(
     cost_history : list of float
         Cost history.
     """
-    X = np.asarray(X, dtype=float)
-    n_samples = X.shape[0]
+    n_samples = np.shape(X)[0]
     
     if batch_size is None or batch_size >= n_samples:
         return batch_gradient_descent(
@@ -335,8 +341,39 @@ def learning_rate_schedule(
         raise ValueError(f"Unknown schedule: {schedule}")
 
 
-class MomentumOptimizer:
-    """SGD with momentum."""
+class MomentumOptimizer(BaseEstimator):
+    """
+    Linear regression by mini-batch gradient descent with momentum.
+
+    Every step updates ``velocity = momentum * velocity + gradient`` and then
+    ``weights -= learning_rate * velocity``.
+
+    Parameters
+    ----------
+    learning_rate : float, default=0.01
+        Step size.
+    momentum : float, default=0.9
+        Share of the old velocity that is kept; 0 gives plain gradient descent.
+    n_epochs : int, default=100
+        Number of passes through the data.
+    batch_size : int, default=32
+        Number of samples per mini-batch.
+    fit_intercept : bool, default=True
+        Whether to add a bias column.
+    shuffle : bool, default=True
+        Shuffle the data each epoch.
+    verbose : bool, default=False
+        Print progress.
+    random_state : int, optional
+        Seed for the shuffling.
+
+    Attributes
+    ----------
+    weights : ndarray
+        Learned weights (intercept first if ``fit_intercept=True``).
+    cost_history : list of float
+        Average cost per epoch.
+    """
     
     def __init__(
         self,
@@ -357,22 +394,20 @@ class MomentumOptimizer:
         self.shuffle = shuffle
         self.verbose = verbose
         self.random_state = random_state
-        self.velocity = None
-        self.weights = None
-        self.cost_history = []
+        self.velocity: Optional[np.ndarray] = None
+        self.weights: Optional[np.ndarray] = None
+        self.cost_history: list[float] = []
     
     def fit(self, X: np.ndarray, y: np.ndarray) -> "MomentumOptimizer":
+        """Learn the weights from ``X`` and ``y``."""
         rng = np.random.default_rng(self.random_state)
         
-        X = np.asarray(X, dtype=float)
-        y = np.asarray(y, dtype=float).ravel()
-        
-        if self.fit_intercept:
-            X = np.column_stack((np.ones(X.shape[0]), X))
-        
+        if self.batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {self.batch_size}")
+        X, y = _prepare(X, y, self.fit_intercept)
         n_samples, n_features = X.shape
-        self.weights = np.zeros(n_features)
-        self.velocity = np.zeros(n_features)
+        weights = np.zeros(n_features)
+        velocity = np.zeros(n_features)
         self.cost_history = []
         
         for epoch in range(self.n_epochs):
@@ -390,14 +425,14 @@ class MomentumOptimizer:
                 X_batch = X[batch_indices]
                 y_batch = y[batch_indices]
                 
-                predictions = X_batch @ self.weights
+                predictions = X_batch @ weights
                 errors = predictions - y_batch
                 
                 gradient = X_batch.T @ errors / len(batch_indices)
                 
                 # Momentum update
-                self.velocity = self.momentum * self.velocity + gradient
-                self.weights -= self.learning_rate * self.velocity
+                velocity = self.momentum * velocity + gradient
+                weights -= self.learning_rate * velocity
                 
                 epoch_cost += np.sum(errors ** 2)
             
@@ -407,10 +442,20 @@ class MomentumOptimizer:
             if self.verbose and epoch % 10 == 0:
                 print(f"Epoch {epoch}: Average Cost = {avg_cost:.6f}")
         
+        self.weights, self.velocity = weights, velocity
         return self
     
     def predict(self, X: np.ndarray) -> np.ndarray:
-        X = np.asarray(X, dtype=float)
+        """Predict with the learned weights."""
+        if self.weights is None:
+            raise ValueError("This MomentumOptimizer instance is not fitted yet. Call 'fit' first.")
+        X = check_features(X, len(self.weights) - int(self.fit_intercept))
         if self.fit_intercept:
             X = np.column_stack((np.ones(X.shape[0]), X))
         return X @ self.weights
+
+    def score(self, X: np.ndarray, y: np.ndarray) -> float:
+        """Coefficient of determination R^2 of the prediction."""
+        from ..metrics import r2_score
+
+        return r2_score(y, self.predict(X))
